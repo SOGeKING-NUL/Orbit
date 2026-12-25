@@ -1,0 +1,121 @@
+# Orbit: Sarvam Year-End Hackathon
+
+A personal assistant on Telegram that will also make phone calls for you. "Check in with Vishal, is he done with my assignment?" or "ask my barber to push tomorrow's appointment to 7": Orbit calls them, has the conversation, and tells you what they said.
+
+## Being built this week
+
+- [ ] Every model call on Sarvam (`sarvam-105b`), in place of Claude
+- [ ] Spoken replies with Sarvam text-to-speech
+- [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first
+- [x] Voice notes transcribed by Sarvam speech-to-text
+
+## Where the code comes from
+
+Orbit existed before the hackathon, in a private repo. That code was imported here on 25 December 2026 in the commits that start with "Import". Everything after those commits is hackathon work.
+
+The rest of this file describes Orbit as it was imported.
+
+## How it works
+
+A personal agent: text it anything, it makes sure it happens.
+
+- `orbit/agent.py` is the loop: every message, timer or finished research is one turn. Code keeps the promises: a job's next wake never passes its tell-by time until you've heard about it, and if the model is down, the saved fallback note still goes out at the tell-by time.
+- `orbit/clock.py` runs every minute. It hands out due wakes, retries a turn that crashed and resends messages that didn't get delivered.
+- `orbit/tools.py` holds the read-only lookups that go through Monid (maps, reviews, web search, reading a page; Instagram and Facebook Marketplace for the research step only), plus the catalog: `find_tool` and `use_tool` run any other Monid tool that reads as read-only, up to 5 cents a call and $2 a month.
+- `orbit/web.py` serves the pages on the webhook's address: `/pay/<id>` (a UPI QR code, the full UPI ID and app buttons; the person approves in their own UPI app) and `/admin` (costs). `orbit/ical.py` reads their calendar from its secret iCal address.
+- `orbit/actions.py` is the approval step for anything that really happens outside the chat. The model can only ask; code shows the person exactly what would happen, with two choices, and runs it once after a tap or a plain "yes". Only a test action exists so far.
+- `docs/system-design.excalidraw` is the current design; open it at excalidraw.com.
+- `orbit/guard.py` holds the checks code makes so the model doesn't have to be trusted: secrets are stripped on arrival, a detail pulled from memory goes into a lookup only after a yes, and a web address the model built is refused.
+- Memory is in the same table: keyed facts, named lists (code adds up amounts), kept files, and a search over old messages. `docs/plan.md` has the design and what is built.
+- `orbit/aws.py` and `infra/` hold the Lambdas, queues and table, and the Telegram side: the webhook, voice notes (transcribed by Sarvam) and sending. Texts that arrive within 8 seconds of each other get one answer. If a text is cut off and nothing follows, the bot asks about it 3 minutes later.
+
+## Test
+
+    uv run pytest -q
+
+## Evals
+
+    AWS_PROFILE=personal uv run python -m evals.harness --model sonnet
+
+Runs the cases in `evals/cases.py` through the real model, with simulated time, a mocked database and canned tool answers, and prints a pass rate per capability. A full run costs about $0.70 on Sonnet and $0.07 on Haiku. `--only id,id` runs chosen cases and `--trials 3` repeats each one. Transcripts go to `evals/out/`.
+
+## Secrets (once, in your own terminal)
+
+    aws ssm put-parameter --profile personal --name /orbit/anthropic_api_key --type SecureString --value <key>
+    aws ssm put-parameter --profile personal --name /orbit/monid_api_key --type SecureString --value <key>
+
+No Claude key? Store an OpenRouter key as `/orbit/openrouter_api_key` instead. The bot uses it only while `/orbit/anthropic_api_key` is missing.
+
+## Deploy
+
+**Not from this repo yet.** `infra/main.tf` still has the names and the state file of the original bot, so applying it would overwrite that bot. It needs its own names first.
+
+    bash build.sh && cd infra && terraform init -backend-config="bucket=orbit-tfstate-<account id>" && terraform apply
+
+Terraform's state is in that S3 bucket (private, versioned, encrypted, with a lock file), so any machine with the `personal` AWS profile can deploy.
+
+## People
+
+Only the owner and people they invite can text the bot. The owner texts it these; code answers them, not the model:
+
+- `/invite aman` gives a link to send to aman. It lets one person in and works for 7 days. Asking again for the same name cancels the old link.
+- `/people` lists who is in and whose link is still unused, and `/remove aman` takes someone out and closes their reminders. What the bot knows about them stays in the table.
+- `/test` shows a harmless card with buttons, to try the approval step.
+
+Everyone has their own city, facts, lists, reminders and history. The monthly model cap is shared by everyone.
+
+## Adding an action
+
+Add an `Action(card, key, run)` to `RUN` in `orbit/actions.py` and its tool description to `SCHEMAS`, starting with `ASKS_FIRST`. `card` returns the full text they approve and the button's label. `run` raises `NotDone` only when it surely didn't happen; after any other error they're told to check. A new chat app needs only its own `send` (it gets the text and the choices) and must put a tap on the queue as `{"type": "tap", "uid", "token", "answer"}`.
+
+## Admin page
+
+`<webhook url>/admin` shows what everything costs this month (model, Monid, Sarvam, AWS), per person, plus provider balances and stuck queues. Sign in with any user name and the password from:
+
+    aws ssm get-parameter --name /orbit/admin_key --with-decryption --query Parameter.Value --output text --profile personal
+
+The webhook url is `terraform output webhook_url`. AWS figures come from Cost Explorer and are kept for 12 hours (each refresh costs $0.01).
+
+## Chat locally (uses the deployed table)
+
+    AWS_PROFILE=personal ANTHROPIC_API_KEY=... uv run python -m orbit.local   # or OPENROUTER_API_KEY=...
+
+It handles only its own reminders and messages (the person called `owner`), never the live bot's. The live clock doesn't know the difference, though: a reminder set here can be taken by it and end up in its log.
+
+Models are set with `CHAT_MODEL`, `WAKE_MODEL` and `TASK_MODEL`, all Sonnet by default. Once the month's model spend reaches `MONTHLY_USD_CAP` ($8), Haiku takes over until the 1st (UTC).
+
+## Swiggy (local only)
+
+    AWS_PROFILE=personal uv run python -m orbit.swiggy
+
+opens Swiggy's own sign-in page (phone and OTP), keeps the sign-in in the `owner` row, and checks that a read works. After that the local chat can find food and fill the real Swiggy cart. It can't order: `TOOLS` in `orbit/swiggy.py` lists every Swiggy tool the code will call, and none places or pays. `python -m orbit.swiggy disconnect` signs out.
+
+- The live bot doesn't have this. Swiggy accepts `http://localhost` without approval, but a hosted address only after its review.
+- The cart is the one in the person's Swiggy app. Something already in it is removed only after they agree.
+- The model sees an address as its label ("home"), never the street or the phone number. Two with the same label become "home 1" and "home 2"; the sign-in command prints which is which.
+- Not checked against the real Swiggy yet: the exact shape of a chosen size or add-on (its docs don't give it; the command prints the live one), and whether calls from localhost still work. One developer reported a 401 on every call since 16 December 2026 ([issue 166](https://github.com/Swiggy/swiggy-mcp-server-manifest/issues/166)).
+
+## Gmail (sending, and watching for replies)
+
+Each person sends `/gmail` and allows it once; `orbit/gmail.py` keeps their refresh token in their own row and sends only after their yes.
+
+`/replies` gives a link that also asks to read their mail (gmail.readonly). It is a separate link so that Google refusing that permission to an unverified app can't stop anyone connecting to send. With it, each email Orbit sends is watched for 14 days: the clock opens that conversation two minutes after sending and then every 15 minutes, and a reply (a bounce too) is passed on in the chat. No other mail is opened.
+
+- Every email sent leaves a `WATCH#<conversation id>` row, for everyone. Without reading it is kept `off`; `/replies` turns on the ones from the last two weeks by their id. A row is `closed` when it runs out, the conversation is deleted or it has had 20 replies. Rows are never deleted: the Lambdas may not delete a person's rows.
+- Until 8 January 2027 only: an email sent before those rows existed (before 25 Dec 2026) is looked for once in their Sent mail when they allow reading, and taken only if its recipient and whole subject match. Delete that loop in `adopt` after that date.
+- The turn that passes a reply on has no tools, since a stranger wrote what it reads, and a link in it goes out as its full address.
+- If Google stops accepting their sign-in (a changed password, a removed permission), the watches go `off`, the row says `dead`, and they are told once by code. A failure that is ours, like a wrong client secret, is retried and never blamed on them.
+- The model is told every turn what it can see of their mail (`<mail>` in the context), with the time of the last look, so it never says "no reply yet" when it can't know.
+- Not seen: a reply Gmail files as a new conversation, which it does when the subject line changes (a helpdesk adding a ticket number). Attachments are named, not opened.
+
+**By 1 February 2027:** Google's [Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools) takes effect. A tool driven by an AI model must reach Workspace data through a Google MCP server or `gwscli`, not the REST API, which is what Orbit calls for both sending and reply watching. Google's Gmail MCP server can search, read, send and reply; it needs an OAuth client marked "Use this client for an AI-powered agent" (see the [quota and tiers guide](https://developers.google.com/workspace/guides/quota-usage-tiers) and the Gmail API release notes of 12 October, 24 November and 26 November 2026). Not yet checked: whether personal @gmail.com accounts or send-only use fall outside it.
+
+Setup, once:
+
+1. Google Cloud console → new project → enable the Gmail API.
+2. Google Auth Platform → Audience: External, then Publish app (In production). Nobody has to be added by hand.
+3. Data access → add the scopes `https://www.googleapis.com/auth/gmail.send` and `https://www.googleapis.com/auth/gmail.readonly`. Google asks for every scope to be listed here; the only documented effect of an unlisted one is the unverified-app warning.
+4. Clients → Web application. Authorised redirect URI: `<public_url>/gmail`.
+5. `aws ssm put-parameter --name /orbit/google_client_id --type SecureString --value ...` and the same for `/orbit/google_client_secret`.
+
+Known limits while unverified: people see Google's "unverified app" screen and tap through it; at most 100 people can ever connect (for the project's lifetime, it can't be reset). A sign-in also ends if it goes unused for six months or they change their Google password; the bot then tells them to send `/gmail` again. Verification lifts the cap (gmail.send is a sensitive scope: verification, no security assessment). gmail.readonly is a restricted scope: Google's rules allow it unverified only for personal use by a few people you know, and verifying it adds a yearly outside security assessment. Take `/replies` away before opening Orbit to strangers unless that's done. Some people report Google showing "This app is blocked" instead of the warning when an unverified app asks for a restricted scope; if `/replies` does that, plain `/gmail` still works.
