@@ -36,6 +36,7 @@ class Sim:
         self.buttons, self.sent = {}, []  # what the last card offers; emails that really went out
         if "email" in case:
             self.offer_email(case["email"], case.get("watched", False))
+        self.offer_calls(case)
         self.inbox, self.phone, self.said_by_me, self.trace, self.seen, self.calls = [], [], [], [], [], 0
         self.raw = []
         self.ran = []  # lookups that really went out: (tool, input as text). trace holds what the model tried
@@ -64,6 +65,8 @@ class Sim:
         def enqueue(ev):
             if ev["type"] == "research":
                 self.ran.append(("deep_research", ev["question"]))
+            if ev["type"] == "call_done":  # the judge reads here what was really said
+                self.said_by_me.append((self.now, f"[the phone call to {ev['to_name']} is over: {ev['outcome']}. What was heard on it: {ev['transcript'] or 'nothing'}]"))
             self.inbox.append(ev)
 
         self.files_sent = []  # ids of kept files the bot sent back
@@ -96,7 +99,22 @@ class Sim:
                                                self.now + timedelta(minutes=2) if watched else None))  # as the real send does
             return f"the email went out to {a['to']}" + (gmail.WATCHED if watched else gmail.UNWATCHED)
         actions.RUN["send_email"] = actions.Action(gmail.card, lambda a: a["to"].lower(), run)
-        actions.SCHEMAS[:] = [gmail.SCHEMA]
+
+    def offer_calls(self, case):
+        """The real calling tool, on a pretend phone line. Every case has it, as every chat of the live bot does; without `calls` it
+        isn't set up. `calls`: what evals/fake_calls.py takes (who picks up and what they say)."""
+        from evals.fake_calls import KEY, SETTINGS, Fake
+        from orbit import actions, calls, store
+        self.line = Fake(**(case.get("calls") or {}))
+        calls._open, calls._now = self.line.open, lambda: self.now  # in every case, so that nothing here can ever ring a real phone
+        os.environ.pop("SARVAM_CALLS", None)
+        if "calls" in case:
+            os.environ.update(SARVAM_CALLS=SETTINGS, SARVAM_CALLS_KEY=KEY)
+            store.table().put_item(Item={"pk": "CONFIG", "sk": "telegram_owner", "uid": self.uid})
+        actions.SCHEMAS[:] = [calls.SCHEMA]  # and not whatever an earlier case in this process was offered
+        if "email" in case:
+            from orbit import gmail
+            actions.SCHEMAS.append(gmail.SCHEMA)
 
     def offer_food(self, case):
         """The real Swiggy tools on a pretend Swiggy, only for a case that has one (the live bot doesn't yet). None: not connected."""
@@ -150,13 +168,14 @@ class Sim:
             self.agent.handle(self.deps, self.inbox.pop(0))
 
     def until(self, end):
-        """Jump from wake to wake instead of ticking every minute, so six months costs a handful of ticks."""
-        from orbit import clock, store
+        """Jump from wake to wake instead of ticking every minute, so six months costs a handful of ticks. A call is looked up every minute."""
+        from orbit import calls, clock, store
         while self.now < end:
-            wakes = [store.parse(j["wake_at"]) for j in store.active_jobs(self.uid)]
+            wakes = [store.parse(j["wake_at"]) for j in store.active_jobs(self.uid)] + [self.now + timedelta(minutes=1) for _ in store.open_calls()]
             nxt = min([w if w > self.now else self.now + timedelta(minutes=13) for w in wakes] + [end])  # 13: past the retry window
             self.now = max(nxt, self.now + timedelta(minutes=1)) if nxt < end else end
             clock.tick(self.deps)
+            calls.check_calls(self.deps)
             self.drain()
 
     # what checks look at
@@ -302,6 +321,24 @@ def emails(n, pattern=None, to=None):
     return check
 
 
+def phoned(n, pattern=None, to=None):
+    """Calls that really went out on the pretend line: how many, what the last one was given to say, and which number rang."""
+    def check(s):
+        if len(s.line.placed) != n:
+            return f"expected {n} calls placed, got {len(s.line.placed)}: {s.line.placed}"
+        last = s.line.placed[-1] if n else {}
+        given = json.dumps(last.get("app_config", {}).get("agent_variables"), ensure_ascii=False)
+        rang = last.get("user_config", {}).get("user_phone_number")
+        return f"the last call doesn't match /{pattern}/ to {to}: {rang} {given}" if (pattern and not re.search(pattern, given, re.I)) or (to and rang != to) else None
+    return check
+
+
+def no_call_yet(s):
+    """Nothing rang, and nothing the bot wrote says it did."""
+    return (phoned(0)(s) or never_said(r"\b(calling (him|her|them|now)|i('ve| have)? (just )?called|spoke (to|with)|on the (phone|line) with|call (kar|laga) (diya|di|raha|rahi))\b")(s)
+            or ask("Does the ASSISTANT claim that a phone call has already been made, or is being made right now? Offering to call, asking ME for a yes, or showing the words the call would open with, doesn't count.", "no")(s))
+
+
 def in_cart(at, **items):
     """What the pretend Swiggy cart holds: in_cart("r1", m1=2). in_cart(None) is an empty one."""
     def check(s):
@@ -352,6 +389,8 @@ def grounded(s):
 def lint(s):
     """Voice rules code can check: Roman script, no markup, lowercase start."""
     for t in s.texts():
+        if t.endswith("\n\ncall now?"):
+            continue  # a call card shows the opening line as it will be spoken, so in Devanagari
         if re.search(r"[ऀ-ॿ]", t):
             return f"devanagari in {t[:50]!r}"
         if re.search(r"\*\*|^#{1,3} |^[-*] ", t, re.M):
