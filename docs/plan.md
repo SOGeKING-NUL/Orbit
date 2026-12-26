@@ -89,4 +89,4 @@ Latest eval run (24 Dec): Sonnet 12/12 on the email and reply cases and 4/4 on t
 - In India, WhatsApp's terms don't allow a general-purpose AI assistant on its business API, and only approved templates can be sent more than 24 hours after someone's last message (checked 21 Dec). WhatsApp and an Android app wait until the Telegram pilot is done.
 - A timed email ("at 9 tomorrow, email aman") asks for the yes at 9, not when it's requested. Build approval in advance together with the Gmail step; also sign emails with the person's name and add no plans they didn't mention.
 - The model cap ($8 a month) is shared, so friends' use brings everyone to the small model sooner.
-- The bot cannot see other people's replies or place calls.
+- The bot can't see other people's replies, except to an email it sent when they allowed that. Phone calls are built (`orbit/calls.py`) but not yet tried on a real phone.

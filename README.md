@@ -7,7 +7,7 @@ A personal assistant on Telegram that will also make phone calls for you. "Check
 - [x] Every model call on Sarvam (`sarvam-105b`), in place of Claude: `orbit/sarvam.py`
 - [ ] Photos and PDFs read by Sarvam Document AI (the model reads text only, so for now Orbit says it can't open them)
 - [ ] Spoken replies with Sarvam text-to-speech
-- [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first
+- [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first: built and tested against a pretend Sarvam (`orbit/calls.py`), not yet tried on a real phone
 - [x] Voice notes transcribed by Sarvam speech-to-text
 
 ## Where the code comes from
@@ -84,6 +84,22 @@ The webhook url is `terraform output webhook_url`. AWS figures come from Cost Ex
 It handles only its own reminders and messages (the person called `owner`), never the live bot's. The live clock doesn't know the difference, though: a reminder set here can be taken by it and end up in its log.
 
 Models are set with `CHAT_MODEL`, `WAKE_MODEL` and `TASK_MODEL`, all `sarvam-105b` by default. Once the month's model spend reaches `MONTHLY_USD_CAP` ($8), `sarvam-105b-conversations` takes over until the 1st (UTC).
+
+## Phone calls
+
+"Ask my barber to push tomorrow's 5pm to 7, anything between 6 and 9 is fine." Orbit shows a card with the number, the opening line, what it asks, what it can tell them and what it can agree to. After a yes, a Sarvam voice agent makes one call, in Hindi or English. When it ends, Orbit says what the other person said.
+
+**Not tried on a real phone yet.** There is no number, so the tests and evals run on a pretend Sarvam (`evals/fake_calls.py`) written from Sarvam's docs. Until the settings below exist, Orbit offers to write a message instead.
+
+- Setup, once: `docs/call-agent.md` has the agent's instructions and dashboard settings, renting a number, and storing the `/orbit/sarvam_calls` and `/orbit/sarvam_calls_key` parameters. It also lists what the docs leave open, to check on the first real call.
+- The opening line is written by code, not the model: it says this is Orbit, an AI assistant, who it calls for, and that the call is recorded. If the call opened with something else, Orbit says so when it tells how it went.
+- One yes is one call per card, never redialled by itself. If it isn't certain that a call failed to go out, Orbit says so instead of saying it didn't happen.
+- Limits in code: only the owner, Indian numbers only (no toll-free, helpline, telemarketing or emergency numbers), 9 am to 9 pm India time, 3 calls a day and 15 a month, 2 a day to one number. The local chat and the live bot share them.
+- A number has to come from the person (typed, a contact they shared, saved earlier) or from a Google Maps lookup of a shop, never from a web page or the model's memory.
+- The clock looks up the result every minute and gives up after 30 minutes, which is told as "couldn't find out". The turn that reads the transcript has no tools, since a stranger's words are in it.
+- Each call's cost goes on the admin page as "sarvam calls", at list price before GST.
+
+`python -m evals.harness --cap calls` runs the chat side through the real model. `python -m evals.call_sim` rehearses the phone conversation in text, which says nothing about the voice, noise or delay.
 
 ## Swiggy (local only)
 
