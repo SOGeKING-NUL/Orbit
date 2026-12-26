@@ -21,6 +21,19 @@ def test_personal_details_are_spotted():
     assert hit("vegetarian dosa place in indiranagar under 400 open till 11") == []
 
 
+def test_whose_number_it_is():
+    for number, text in [("9812345670", "+91 (0)98123 45670"), ("+91 98123 45670", "+919812345670"), ("9812345670", "98123 45670 after 6"),
+                         ("9812345670", "+ 91 98123 45670"), ("9812345670", "00 91 98123 45670"), ("01145678901", "(011) 4567 8901"), ("9198765432", "9198765432")]:
+        assert guard.has_phone(number, text), text
+    for number, text in [("65 6123 4567", "+65 6123 4567"), ("4791234567", "+47 912 34 567"), ("9812345670", "+1 981 234 5670"), ("6561234567", "00 65 6123 4567"),
+                         ("8412345678", "38412345678"), ("9876543210", "9876543210@ybl")]:
+        assert not guard.has_phone(number, text), text
+    # what phones() finds is looked for with has_phone(), so a text that was typed always vouches for its own numbers
+    assert guard.phones("987-654-3210 10am to 9") == ["987-654-3210"] and guard.phones("a 98765 43210, b 01145678901") == ["98765 43210", "01145678901"]
+    for other in ["38412345678", "238967890123", "+1 987 654 3210", "9876543210@ybl", "6012345678901"]:  # accounts, a consumer number, a UPI ID
+        assert guard.phones(other) == [], other
+
+
 def test_only_given_or_plain_addresses_open():
     known = 'results: [{"link": "https://shop.example/item?id=42&ref=abc"}] and they said see www.irctc.co.in/nget'
     assert guard.url_ok("https://shop.example/item?id=42&ref=abc", known) and guard.url_ok("irctc.co.in/nget/", known)

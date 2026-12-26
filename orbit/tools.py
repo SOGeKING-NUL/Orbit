@@ -16,7 +16,7 @@ TZ = ZoneInfo(prompts.TZ)
 SCHEMAS = [
     {"name": "find_places",
      "description": "Google Maps search: cafes, restaurants, shops, clinics, anything with a location. "
-                    "Gives rating, review count, hours, address, distance and a maps link.",
+                    "Gives rating, review count, hours, address, phone, distance and a maps link.",
      "input_schema": {"type": "object", "properties": {
          "query": {"type": "string", "description": "What to look for, e.g. 'cafe with snacks'."},
          "near": {"type": "string", "description": "A landmark or area to search around, e.g. 'Safdarjung Tomb, Delhi'."},
@@ -87,13 +87,14 @@ def find_places(query, near=None, open_now=False):
             q["q"] = f"{query} near {near}"
     if str(open_now).lower() == "true":  # the model sometimes sends "false" as text
         q["open_state"] = "now"
-    rows = []
-    for p in _maps(q).get("local_results") or []:
+    rows, out = [], _maps(q)
+    for p in out.get("local_results") or [r for r in [out.get("place_results")] if r]:  # one exact match comes back on its own
         g = p.get("gps_coordinates")
         rows.append({
             "name": p.get("title"), "place_id": p.get("place_id"), "type": p.get("type"),
             "rating": p.get("rating"), "reviews": p.get("reviews"), "price": p.get("price"),
             "hours": p.get("hours") or p.get("open_state"), "address": p.get("address"),
+            "phone": str(p.get("phone") or p.get("phone_number") or "") or None,
             "distance_m": _metres(centre, (g["latitude"], g["longitude"])) if centre and g else None,
             "maps": f"https://www.google.com/maps/search/?api=1&query={quote(p.get('title') or '')}"
                     f"&query_place_id={p.get('place_id')}",

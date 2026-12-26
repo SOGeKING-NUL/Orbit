@@ -27,19 +27,26 @@ RUN = {  # gmail.py adds send_email when the Lambda loads it
 }
 
 YES = set("yes yep yeah yup y ok okay k sure go send do haan han haa kar kardo krdo karo bhej bhejo bhejdo theek thik confirm confirmed "
-          "approve approved 👍 ✅ हाँ हां ठीक भेज कर".split())
+          "approve approved 👍 ✅ हाँ हां ठीक भेज कर करो call phone कॉल फोन".split())
 NO = set("no nope nah dont cancel stop nahi nahin mat leave never नहीं मत 👎".split())
 FILLER = set("it this that ahead please pls now hai h de to him her them for ji bro cool great perfect looks good fine thats thanks thank you "
-             "mind है दो".split())
+             "mind है दो usko unko ko laga lagao".split())
+# the words that name one act: "call him" is no yes to an email that's waiting, nor "send it" to a call
+ACTS = {"send": set("send bhej bhejo bhejdo भेज".split()), "call": set("call phone कॉल फोन".split())}
+ONE = set("him her usko unko".split())  # said of one person: with two calls shown, it doesn't say which
+
+
+def tokens(text):
+    """The words of a quick answer, without case, punctuation or emoji skin tones. Every check below reads a text this one way."""
+    return re.sub(r"\(voice note\) |[.,!…'’\"-]|[\U0001F3FB-\U0001F3FF\uFE0F]", "", text.strip().lower()).split()
 
 
 def verdict(text):
     """'yes' or 'no' when the text is nothing but that. "ok but change the subject" is neither: the model reads it."""
-    text = re.sub(r"\(voice note\) |[.,!…'’\"-]|[\U0001F3FB-\U0001F3FF\uFE0F]", "", text.strip().lower())  # punctuation, emoji skin tones
-    words = [w for w in text.split() if w in YES | NO or re.search(r"\w", w)]  # any other emoji says nothing either way
+    words = [w for w in tokens(text) if w in YES | NO or re.search(r"\w", w)]  # any other emoji says nothing either way
     if not words or len(words) > 8 or "?" in text:
         return None
-    for answer, own, also in (("no", NO, FILLER | {"do", "karo", "kar", "send", "bhej", "bhejo"}), ("yes", YES, FILLER)):
+    for answer, own, also in (("no", NO, FILLER | {"do", "karo", "kar"} | ACTS["send"] | ACTS["call"]), ("yes", YES, FILLER)):
         if any(w in own for w in words) and all(w in own | also for w in words):
             return answer
 
@@ -47,7 +54,12 @@ def verdict(text):
 def names(text, button):
     """The text says the act itself, in the button's own verb or its Hindi: "send it", "bhej do"."""
     verb = button.split()[0]
-    return bool(set(re.findall(r"\w+", text.lower())) & ({verb} | ({"bhej", "bhejo", "bhejdo"} if verb == "send" else set())))
+    return bool(set(tokens(text)) & ACTS.get(verb, {verb}))
+
+
+def names_another(text, button):
+    """The text says a different act than the button does."""
+    return any(names(text, verb) for verb in ACTS if verb != button.split()[0])
 
 
 STATES = {"open": "waiting for their yes, nothing has happened", "expired": "too old now, it never happened", "running": "being done",
@@ -69,4 +81,5 @@ def outcome(row):
 def plain(rows):
     """The same news without the model, for when it's down."""
     say = {"done": "done", "failed": "that didn't go through", "unsure": "not sure that went through, check before trying again"}
-    return "\n\n".join(dict.fromkeys(say.get(r["status"], "that one was too old, ask me again") for r in rows))
+    return "\n\n".join(dict.fromkeys("calling now, i'll tell you what they say" if (r["status"], r["name"]) == ("done", "call_person")
+                                     else say.get(r["status"], "that one was too old, ask me again") for r in rows))

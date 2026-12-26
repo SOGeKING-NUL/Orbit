@@ -809,7 +809,7 @@ def test_lambda_wiring(monkeypatch, caplog):
     import sys
     ssm, sqs = boto3.client("ssm"), boto3.client("sqs")
     for n in ("sarvam_api_key", "monid_api_key", "telegram_bot_token", "telegram_webhook_secret",
-              "telegram_pair_code"):
+              "telegram_pair_code", "sarvam_calls_key"):
         ssm.put_parameter(Name=f"/orbit/{n}", Type="SecureString", Value="k-" + n)
         monkeypatch.setenv(n.upper(), "x")      # so monkeypatch restores it afterwards
         monkeypatch.delenv(n.upper())
@@ -819,6 +819,7 @@ def test_lambda_wiring(monkeypatch, caplog):
     sys.modules.pop("orbit.aws", None)
     aws = importlib.import_module("orbit.aws")
     assert type(aws.DEPS.model).__name__ == "Sarvam" and aws.os.environ["SARVAM_API_KEY"] == "k-sarvam_api_key"
+    assert aws.os.environ["SARVAM_CALLS_KEY"] == "k-sarvam_calls_key"
 
     due = T0 + timedelta(hours=1)
     w = World(reminder_policy(due, on_wake=tell_and_close))
@@ -845,9 +846,9 @@ def test_lambda_wiring(monkeypatch, caplog):
     # Telegram: wrong secret refused, strangers ignored, the pairing link claims the owner once, then texts go to the inbox
     calls = []
     monkeypatch.setattr(aws, "tg", lambda method, **p: calls.append((method, p)) or {"message_id": 7})
-    hook = lambda chat, text, uid=1, secret="k-telegram_webhook_secret": aws.webhook({
+    hook = lambda chat, text, uid=1, secret="k-telegram_webhook_secret", **more: aws.webhook({
         "headers": {"x-telegram-bot-api-secret-token": secret},
-        "body": json.dumps({"update_id": uid, "message": {"chat": {"id": chat, "type": "private"}, "text": text}})}, None)
+        "body": json.dumps({"update_id": uid, "message": {"chat": {"id": chat, "type": "private"}, "text": text, **more}})}, None)
     assert hook(5, "hi", secret="nope")["statusCode"] == 401
     hook(5, "hi")
     hook(5, "/start k-telegram_pair_code")
@@ -857,6 +858,15 @@ def test_lambda_wiring(monkeypatch, caplog):
     got = [json.loads(m["Body"]) for m in sqs.receive_message(QueueUrl=chat, MaxNumberOfMessages=10).get("Messages", [])]
     assert [(e["uid"], e["text"], e["n"]) for e in got] == [("5", "kal 9 baje gym", 2)]
     assert [c[0] for c in calls] == ["sendMessage", "sendChatAction"] and calls[0][1]["chat_id"] == 5
+    queued, real_enqueue = [], aws.enqueue
+    monkeypatch.setattr(aws, "enqueue", queued.append)                             # a contact they share says whose number it is
+    hook(5, None, uid=3, contact={"first_name": "Vishal", "last_name": "Kumar", "phone_number": "919812345670"})
+    # someone on Telegram: their number starts with a country code, so Singapore's 65 must not pass for an Indian mobile
+    hook(5, None, uid=4, contact={"first_name": "Wei", "phone_number": "6591234567", "user_id": 99})
+    monkeypatch.setattr(aws, "enqueue", real_enqueue)
+    assert [e["text"] for e in queued] == ["[shared a contact] Vishal Kumar: 919812345670", "[shared a contact] Wei: +6591234567"]
+    with pytest.raises(ValueError, match="outside India"):
+        aws.calls.number("+6591234567")
     assert aws.send("5", "x" * 5000) == "7" and len(calls[-1][1]["text"]) == 4000
     aws.send("5", "send him this: hi <3 & bye [open in whatsapp](https://wa.me/?text=hi%20there&x=1)")
     assert calls[-1][1]["text"] == 'send him this: hi &lt;3 &amp; bye <a href="https://wa.me/?text=hi%20there&amp;x=1">open in whatsapp</a>'

@@ -1,8 +1,9 @@
 """DynamoDB access. One table: a user's jobs and messages sit under pk U#<uid>.
 
 A sparse index (by_time) holds active jobs (gsi_pk DUE, sorted by wake_at),
-messages not yet delivered (gsi_pk OUTBOX) and sent emails watched for a reply
-(gsi_pk WATCH, sorted by the next look), so the clock never scans.
+messages not yet delivered (gsi_pk OUTBOX), sent emails watched for a reply
+(gsi_pk WATCH, sorted by the next look) and phone calls not over yet (gsi_pk CALL),
+so the clock never scans.
 """
 import json
 import os
@@ -158,6 +159,31 @@ def stop_watch(w, status, was="active"):
 
 def resume_watch(w, look_at):
     return update_watch(w, "SET #s = :on, gsi_pk = :idx, gsi_sk = :look", was="off", on="active", idx="WATCH", look=iso(look_at))
+
+
+# ---- phone calls it made ------------------------------------------------------
+# One row per call, numbered, kept for good: the limits are counted from them. All under one key, whoever asked: only the owner may call, and
+# in the local chat they go by another uid. ponytail: a key per person once friends may call. status: "active" (may be ringing, in the index),
+# "ended", or "refused" (it surely never went, so it doesn't count). They move with update_watch and stop_watch, which fit any row like this.
+
+def calls():
+    """Every call, oldest first. Read consistently: the limits depend on it."""
+    return _query(KeyConditionExpression=Key("pk").eq("CALLS"), ConsistentRead=True)
+
+
+def start_call(uid, n, now, about):
+    """Write the n-th call down. None: that number is taken, so another call started since they were counted."""
+    item = {"pk": "CALLS", "sk": f"CALL#{n:06d}", "kind": "call", "uid": uid, **about, "status": "active", "at": iso(now),
+            "gsi_pk": "CALL", "gsi_sk": iso(now)}
+    try:
+        table().put_item(Item=item, ConditionExpression="attribute_not_exists(pk)")
+        return item
+    except table().meta.client.exceptions.ConditionalCheckFailedException:
+        return None
+
+
+def open_calls():
+    return _query(IndexName="by_time", KeyConditionExpression=Key("gsi_pk").eq("CALL"))
 
 
 # ---- messages ---------------------------------------------------------------

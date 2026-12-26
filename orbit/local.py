@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 
-from . import agent, clock, swiggy  # noqa: F401  swiggy adds its tools, which the live bot doesn't have yet
+from . import agent, calls, clock, swiggy  # noqa: F401  swiggy adds its tools, which the live bot doesn't have yet
 from .sarvam import Sarvam
 
 UID = "owner"
@@ -27,6 +27,7 @@ def main():
     def ticker():
         while True:
             clock.tick(deps, UID)
+            calls.check_calls(deps, UID)
             time.sleep(60 - time.time() % 60)
 
     for target, args in ((worker, (chat,)), (worker, (lab,)), (ticker, ())):
