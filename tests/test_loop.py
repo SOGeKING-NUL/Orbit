@@ -129,7 +129,7 @@ def test_six_month_reminder_fires_once_on_time():
 def test_ai_down_still_delivers_fallback_once():
     due = T0 + timedelta(days=3)
     def broken(w, ctx, started, jid):
-        raise RuntimeError("anthropic is down")
+        raise RuntimeError("the model is down")
     w = World(reminder_policy(due, first_wake=due - timedelta(days=1), on_wake=broken))
     w.say("remind me")
     w.run_until(due + timedelta(hours=3))
@@ -144,7 +144,7 @@ def test_repeating_job_survives_a_failed_wake():
     def policy(w, ctx, started, system):
         jid = woken_id(ctx)
         if jid and state["down"]:
-            raise RuntimeError("anthropic is down")
+            raise RuntimeError("the model is down")
         if jid:  # back up: the first wake only sets next week's time, quietly; next week's wake texts
             late = w.now > first + timedelta(days=1)
             nxt = w.now + timedelta(days=7) if late else first + timedelta(days=7)
@@ -343,7 +343,7 @@ def test_a_saved_number_is_held_back_however_it_is_written(monkeypatch, written)
 
 
 def test_a_refusal_is_answered_by_the_small_model():
-    """Live failure: Sonnet's safety filter refused "how much have you cost me?" and they got "something broke"."""
+    """Live failure: A safety filter refused "how much have you cost me?" and they got "something broke"."""
     w = World(lambda w, ctx, started, system: reply(text("no idea what i've cost, sorry")))
     fake, models = w.deps.model, []
     def spy(model, **kw):
@@ -808,10 +808,9 @@ def test_lambda_wiring(monkeypatch, caplog):
     import importlib
     import sys
     ssm, sqs = boto3.client("ssm"), boto3.client("sqs")
-    for n in ("anthropic_api_key", "openrouter_api_key", "monid_api_key", "telegram_bot_token", "telegram_webhook_secret",
+    for n in ("sarvam_api_key", "monid_api_key", "telegram_bot_token", "telegram_webhook_secret",
               "telegram_pair_code"):
-        if n != "anthropic_api_key":            # no Claude key: OpenRouter takes over
-            ssm.put_parameter(Name=f"/orbit/{n}", Type="SecureString", Value="k-" + n)
+        ssm.put_parameter(Name=f"/orbit/{n}", Type="SecureString", Value="k-" + n)
         monkeypatch.setenv(n.upper(), "x")      # so monkeypatch restores it afterwards
         monkeypatch.delenv(n.upper())
     chat = sqs.create_queue(QueueName="c.fifo", Attributes={"FifoQueue": "true"})["QueueUrl"]
@@ -819,11 +818,7 @@ def test_lambda_wiring(monkeypatch, caplog):
     monkeypatch.setenv("RESEARCH_QUEUE", sqs.create_queue(QueueName="r")["QueueUrl"])
     sys.modules.pop("orbit.aws", None)
     aws = importlib.import_module("orbit.aws")
-    m, seen = aws.DEPS.model, {}
-    assert m.client.api_key == "k-openrouter_api_key" and str(m.client.base_url).startswith("https://openrouter.ai/api")
-    m.client = NS(messages=NS(create=lambda **kw: seen.update(kw)))
-    m("claude-sonnet-5-5", "s", [], [], "low", 9)
-    assert seen["model"] == "anthropic/claude-sonnet-5.5" and "fallbacks" not in seen
+    assert type(aws.DEPS.model).__name__ == "Sarvam" and aws.os.environ["SARVAM_API_KEY"] == "k-sarvam_api_key"
 
     due = T0 + timedelta(hours=1)
     w = World(reminder_policy(due, on_wake=tell_and_close))
@@ -1181,10 +1176,10 @@ def test_catalog_runs_only_cheap_read_only_tools(monkeypatch):
 
 
 def test_costs_are_kept_per_service_and_person():
-    agent.record_spend(T0, "claude-sonnet-5-5", reply(text("x")), "me")
+    agent.record_spend(T0, "sarvam-105b", reply(text("x")), "me")
     store.add_cost(T0, "sarvam", 0.01, "me")
     rows = {(r["service"], r["uid"]): r for r in store.costs("2026-12-01")}
-    assert round(rows[("claude-sonnet-5-5", "me")]["usd"], 4) == 0.003 and rows[("sarvam", "me")]["calls"] == 1
+    assert round(rows[("sarvam-105b", "me")]["usd"], 4) == 0.0005 and rows[("sarvam", "me")]["calls"] == 1
     assert round(store.cost_month(T0, "sarvam"), 4) == 0.01
 
 
@@ -1192,15 +1187,15 @@ def test_admin_page_needs_the_password(monkeypatch):
     import base64
     from orbit import web
     monkeypatch.setenv("ADMIN_KEY", "s3cret")
-    for name in ("openrouter_usage", "monid_balance", "queues"):
+    for name in ("monid_balance", "queues"):
         monkeypatch.setattr(web, name, lambda: "none")
     monkeypatch.setattr(web, "aws_cost", lambda now, refresh=False: {"total": 0.5, "services": {"Lambda": 0.5}, "at": "now"})
     basic = lambda pw: {"headers": {"authorization": "Basic " + base64.b64encode(f"admin:{pw}".encode()).decode()}, "rawPath": "/admin"}
     assert web.route({"rawPath": "/admin", "headers": {}})["statusCode"] == 401
     assert web.route(basic("wrong"))["statusCode"] == 401
-    store.add_cost(datetime.now(timezone.utc), "claude-sonnet-5-5", 0.25, "me")
+    store.add_cost(datetime.now(timezone.utc), "sarvam-105b", 0.25, "me")
     page = web.route(basic("s3cret"))
-    assert page["statusCode"] == 200 and "$0.7500" in page["body"] and "claude-sonnet-5-5" in page["body"]
+    assert page["statusCode"] == 200 and "$0.7500" in page["body"] and "sarvam-105b" in page["body"]
     assert web.route({"rawPath": "/", "headers": {}}) is None                       # Telegram's posts go on to the webhook
 
 

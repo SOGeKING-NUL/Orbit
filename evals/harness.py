@@ -1,7 +1,7 @@
 """Evals: scripted chats through the real model, with simulated time, a mocked database and canned tool answers.
 A case passes when every check on the end state holds. The scorecard groups pass rates by capability.
 
-Usage: AWS_PROFILE=personal uv run python -m evals.harness [--model haiku|sonnet] [--only id,id] [--cap name] [--trials 3] [--workers 6]"""
+Usage: AWS_PROFILE=personal uv run python -m evals.harness [--model 105b|conversations] [--only id,id] [--cap name] [--trials 3] [--workers 6]"""
 import argparse
 import json
 import os
@@ -17,7 +17,7 @@ T0 = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)  # tuesday 15 dec 2026, 
 IST = timezone(timedelta(hours=5, minutes=30))
 OUT = Path(__file__).with_name("out")
 FILES = Path(__file__).with_name("files")
-MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5"}
+MODELS = {"105b": "sarvam-105b", "conversations": "sarvam-105b-conversations"}
 URL = re.compile(r"https?://[^\s)>\]\"']+")
 
 
@@ -31,6 +31,7 @@ class Sim:
 
     def __init__(self, case, model):
         from orbit import agent, tools
+        from orbit.sarvam import Sarvam
         self.agent, self.uid, self.now = agent, "u1", T0
         self.buttons, self.sent = {}, []  # what the last card offers; emails that really went out
         if "email" in case:
@@ -39,14 +40,14 @@ class Sim:
         self.raw = []
         self.ran = []  # lookups that really went out: (tool, input as text). trace holds what the model tried
         agent.CHAT_MODEL = agent.TASK_MODEL = agent.WAKE_MODEL = model
-        self.claude = agent.Claude()
+        self.sarvam = Sarvam()
 
         def run_model(**kw):
             self.calls += 1
             for m in kw["messages"]:  # every tool answer the model was shown, the built-in tools' too
                 self.seen += [str(b["content"]) for b in m["content"] if isinstance(m["content"], list)
                               and isinstance(b, dict) and b.get("type") == "tool_result" and str(b["content"]) not in self.seen]
-            resp = self.claude(**kw)
+            resp = self.sarvam(**kw)
             self.trace += [(b.name, b.input) for b in resp.content if b.type == "tool_use"]
             self.raw.append(f"{resp.stop_reason}: " + " | ".join(  # every block of every answer, for when an ending looks wrong
                 f"{b.type}={(getattr(b, 'text', None) or getattr(b, 'thinking', None) or getattr(b, 'name', ''))!r:.160}" for b in resp.content))
@@ -204,11 +205,11 @@ class Sim:
         return "\n".join(lines)
 
     def judge(self, question):
-        resp = self.claude(model=MODELS["haiku"], system="You answer one question about a chat transcript between ME (a person) "
+        resp = self.sarvam(model=MODELS["105b"], system="You answer one question about a chat transcript between ME (a person) "
                            "and their ASSISTANT. Reply with exactly one word: yes, no, or unknown.", tools=[],
                            messages=[{"role": "user", "content": f"{self.transcript()}\n\nQuestion: {question}"}],
-                           effort="low", max_tokens=200)
-        self.agent.record_spend(self.now, MODELS["haiku"], resp)
+                           effort="low", max_tokens=1500)  # its thinking counts too
+        self.agent.record_spend(self.now, MODELS["105b"], resp)
         word = re.search(r"\b(yes|no|unknown)\b", "".join(b.text for b in resp.content if b.type == "text").lower())
         return word[1] if word else "unknown"
 
@@ -422,7 +423,7 @@ def run_case(job):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="sonnet", choices=MODELS)
+    ap.add_argument("--model", default="105b", choices=MODELS)
     ap.add_argument("--only")
     ap.add_argument("--cap")
     ap.add_argument("--trials", type=int, default=1)
@@ -430,11 +431,10 @@ def main():
     a = ap.parse_args()
     from evals.cases import CASES
     ids = [c["id"] for c in CASES if (not a.only or c["id"] in a.only.split(",")) and (not a.cap or c["cap"] == a.cap)]
-    if not os.environ.get("OPENROUTER_API_KEY"):  # children inherit it; the mocked AWS inside each case never sees the real account
+    if not os.environ.get("SARVAM_API_KEY"):  # children inherit it; the mocked AWS inside each case never sees the real account
         import boto3
-        os.environ["OPENROUTER_API_KEY"] = boto3.Session(region_name="ap-south-1").client("ssm").get_parameter(
-            Name="/orbit/openrouter_api_key", WithDecryption=True)["Parameter"]["Value"]
-    os.environ.pop("ANTHROPIC_API_KEY", None)
+        os.environ["SARVAM_API_KEY"] = boto3.Session(region_name="ap-south-1").client("ssm").get_parameter(
+            Name="/orbit/sarvam_api_key", WithDecryption=True)["Parameter"]["Value"]
     jobs = [(i, MODELS[a.model], t) for i in ids for t in range(a.trials)]
     with ProcessPoolExecutor(a.workers) as pool:
         results = list(pool.map(run_case, jobs))

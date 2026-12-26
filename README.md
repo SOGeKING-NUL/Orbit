@@ -4,7 +4,8 @@ A personal assistant on Telegram that will also make phone calls for you. "Check
 
 ## Being built this week
 
-- [ ] Every model call on Sarvam (`sarvam-105b`), in place of Claude
+- [x] Every model call on Sarvam (`sarvam-105b`), in place of Claude: `orbit/sarvam.py`
+- [ ] Photos and PDFs read by Sarvam Document AI (the model reads text only, so for now Orbit says it can't open them)
 - [ ] Spoken replies with Sarvam text-to-speech
 - [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first
 - [x] Voice notes transcribed by Sarvam speech-to-text
@@ -13,7 +14,7 @@ A personal assistant on Telegram that will also make phone calls for you. "Check
 
 Orbit existed before the hackathon, in a private repo. That code was imported here on 25 December 2026 in the commits that start with "Import". Everything after those commits is hackathon work.
 
-The rest of this file describes Orbit as it was imported.
+The rest of this file describes Orbit as it was imported, with the model changed to Sarvam's.
 
 ## How it works
 
@@ -35,16 +36,16 @@ A personal agent: text it anything, it makes sure it happens.
 
 ## Evals
 
-    AWS_PROFILE=personal uv run python -m evals.harness --model sonnet
+    AWS_PROFILE=personal uv run python -m evals.harness
 
-Runs the cases in `evals/cases.py` through the real model, with simulated time, a mocked database and canned tool answers, and prints a pass rate per capability. A full run costs about $0.70 on Sonnet and $0.07 on Haiku. `--only id,id` runs chosen cases and `--trials 3` repeats each one. Transcripts go to `evals/out/`.
+Runs the cases in `evals/cases.py` through the real model, with simulated time, a mocked database and canned tool answers, and prints a pass rate per capability. `--model conversations` tries Sarvam's lighter model instead: on the same 16 cases, one run each, it passed 9 and `sarvam-105b` passed 13. `--only id,id` runs chosen cases and `--trials 3` repeats each one. Transcripts go to `evals/out/`.
 
 ## Secrets (once, in your own terminal)
 
-    aws ssm put-parameter --profile personal --name /orbit/anthropic_api_key --type SecureString --value <key>
+    aws ssm put-parameter --profile personal --name /orbit/sarvam_api_key --type SecureString --value <key>
     aws ssm put-parameter --profile personal --name /orbit/monid_api_key --type SecureString --value <key>
 
-No Claude key? Store an OpenRouter key as `/orbit/openrouter_api_key` instead. The bot uses it only while `/orbit/anthropic_api_key` is missing.
+The Sarvam key runs the model and the voice notes.
 
 ## Deploy
 
@@ -78,11 +79,11 @@ The webhook url is `terraform output webhook_url`. AWS figures come from Cost Ex
 
 ## Chat locally (uses the deployed table)
 
-    AWS_PROFILE=personal ANTHROPIC_API_KEY=... uv run python -m orbit.local   # or OPENROUTER_API_KEY=...
+    AWS_PROFILE=personal SARVAM_API_KEY=... uv run python -m orbit.local
 
 It handles only its own reminders and messages (the person called `owner`), never the live bot's. The live clock doesn't know the difference, though: a reminder set here can be taken by it and end up in its log.
 
-Models are set with `CHAT_MODEL`, `WAKE_MODEL` and `TASK_MODEL`, all Sonnet by default. Once the month's model spend reaches `MONTHLY_USD_CAP` ($8), Haiku takes over until the 1st (UTC).
+Models are set with `CHAT_MODEL`, `WAKE_MODEL` and `TASK_MODEL`, all `sarvam-105b` by default. Once the month's model spend reaches `MONTHLY_USD_CAP` ($8), `sarvam-105b-conversations` takes over until the 1st (UTC).
 
 ## Swiggy (local only)
 

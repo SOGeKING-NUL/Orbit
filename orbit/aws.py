@@ -17,14 +17,14 @@ import boto3
 from datetime import datetime, timezone
 
 from . import agent, clock, gmail, store, web
+from .sarvam import Sarvam
 
 logging.getLogger().setLevel(logging.INFO)
 log = logging.getLogger("orbit")
 _sqs = boto3.client("sqs")
 
 _ssm = boto3.client("ssm")
-for _name, _var in (("anthropic_api_key", "ANTHROPIC_API_KEY"), ("openrouter_api_key", "OPENROUTER_API_KEY"),
-                    ("monid_api_key", "MONID_API_KEY"), ("telegram_bot_token", "TELEGRAM_BOT_TOKEN"),
+for _name, _var in (("monid_api_key", "MONID_API_KEY"), ("telegram_bot_token", "TELEGRAM_BOT_TOKEN"),
                     ("telegram_webhook_secret", "TELEGRAM_WEBHOOK_SECRET"), ("telegram_pair_code", "TELEGRAM_PAIR_CODE"),
                     ("sarvam_api_key", "SARVAM_API_KEY"), ("public_url", "PUBLIC_URL"), ("admin_key", "ADMIN_KEY"),
                     ("google_client_id", "GOOGLE_CLIENT_ID"), ("google_client_secret", "GOOGLE_CLIENT_SECRET")):
@@ -32,7 +32,7 @@ for _name, _var in (("anthropic_api_key", "ANTHROPIC_API_KEY"), ("openrouter_api
         try:
             os.environ[_var] = _ssm.get_parameter(Name=f"/orbit/{_name}", WithDecryption=True)["Parameter"]["Value"]
         except _ssm.exceptions.ParameterNotFound:
-            if "monid" in _name:  # the model key can be either one; agent.Claude picks
+            if _name in ("monid_api_key", "sarvam_api_key"):  # nothing works without these
                 raise
 
 
@@ -288,7 +288,7 @@ def send_file(uid, meta):
     tg("send" + kind.capitalize(), chat_id=int(uid), **{kind: meta["id"]})
 
 
-DEPS = agent.Deps(model=agent.Claude(), send=send, enqueue=enqueue, fetch=fetch, send_file=send_file)
+DEPS = agent.Deps(model=Sarvam(), send=send, enqueue=enqueue, fetch=fetch, send_file=send_file)
 
 
 SARVAM = "https://api.sarvam.ai/speech-to-text"

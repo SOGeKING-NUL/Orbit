@@ -41,7 +41,7 @@ finds things for you, and, only after you say yes, does things for you, like sen
 <h2>What Orbit keeps</h2><p>Your messages and its replies, the facts and reminders it saves for you, lists, files you ask it to keep,
 calendar links you give it, and, if you connect Gmail, a key that lets it send email for you. It's all stored in one database
 on Amazon Web Services in Mumbai, encrypted at rest. During the pilot the owner can read the chats to fix problems.</p>
-<h2>Who else sees it</h2><p>To answer you, Orbit sends parts of your messages to: OpenRouter, which runs the AI model; Sarvam, which turns voice notes
+<h2>Who else sees it</h2><p>To answer you, Orbit sends parts of your messages to: Sarvam, which runs the AI model and turns voice notes
 into text; Monid, for web lookups (only what the search needs, and it asks you before a detail it saved about you goes out); Telegram, which carries the chat;
 and Google, to read a calendar you share, send email you've approved, and check for replies to it if you allowed that. Nothing is sold, and nothing is used for ads.</p>
 <h2>Gmail</h2><p>If you connect Gmail, Orbit asks Google for permission to send email (gmail.send). It shows you every email word for word
@@ -113,16 +113,16 @@ def admin(event):
     now = datetime.now(timezone.utc)
     refresh = "refresh=1" in (event.get("rawQueryString") or "")
     with ThreadPoolExecutor(4) as pool:
-        aws_f, or_f, monid_f, q_f = (pool.submit(f) for f in (lambda: aws_cost(now, refresh), openrouter_usage, monid_balance, queues))
-        aws, openrouter, wallet, stuck = aws_f.result(), or_f.result(), monid_f.result(), q_f.result()
-    return reply(200, page("orbit admin", render(now, store.costs((now - timedelta(days=29)).strftime("%Y-%m-%d")), aws, openrouter, wallet, stuck)))
+        aws_f, monid_f, q_f = (pool.submit(f) for f in (lambda: aws_cost(now, refresh), monid_balance, queues))
+        aws, wallet, stuck = aws_f.result(), monid_f.result(), q_f.result()
+    return reply(200, page("orbit admin", render(now, store.costs((now - timedelta(days=29)).strftime("%Y-%m-%d")), aws, wallet, stuck)))
 
 
 def usd(x):
     return f"${x:,.4f}" if x < 1 else f"${x:,.2f}"
 
 
-def render(now, rows, aws, openrouter, wallet, stuck):
+def render(now, rows, aws, wallet, stuck):
     e, month = html.escape, now.strftime("%Y-%m")
     mtd = [r for r in rows if r["day"].startswith(month)]
     by_service, by_user, by_day = {}, {}, {}
@@ -154,8 +154,8 @@ def render(now, rows, aws, openrouter, wallet, stuck):
         out.append('<p class="muted">AWS by service: ' + " · ".join(f"{e(k)} {usd(v)}" for k, v in aws["services"].items())
                    + f' (as of {e(aws.get("at", "?"))}, <a href="?refresh=1">refresh</a>: each refresh is a $0.01 Cost Explorer call)</p>')
     out.append("<h2>Balances at the providers</h2><table>")
-    out.append(f"<tr><td>OpenRouter (model calls)</td><td>{e(openrouter)}</td></tr><tr><td>Monid wallet (lookups)</td><td>{e(wallet)}</td></tr>"
-               "<tr><td>Sarvam (voice notes)</td><td class=muted>no balance API: see dashboard.sarvam.ai</td></tr></table>")
+    out.append(f"<tr><td>Monid wallet (lookups)</td><td>{e(wallet)}</td></tr>"
+               "<tr><td>Sarvam (model, voice notes)</td><td class=muted>no balance API: see indus.sarvam.ai</td></tr></table>")
     out.append("<h2>By person, this month</h2><table><tr><th>who</th><th class=n>cost</th></tr>")
     out += [f"<tr><td>{e(names.get(u, u))}</td><td class=n>{usd(v)}</td></tr>" for u, v in sorted(by_user.items(), key=lambda kv: -kv[1])]
     out.append("</table><h2>Last 30 days</h2><table><tr><th>day</th><th></th><th class=n>cost</th><th>biggest</th></tr>")
@@ -186,19 +186,6 @@ def aws_cost(now, refresh=False):
     data = {"total": sum(services.values()), "services": services, "at": f"{now:%d %b %H:%M} UTC"}
     store.table().put_item(Item={"pk": "CONFIG", "sk": "aws_cost", "month": now.strftime("%Y-%m"), "ts": str(now.timestamp()), "data": json.dumps(data)})
     return data
-
-
-def openrouter_usage():
-    key = os.environ.get("OPENROUTER_API_KEY")
-    if not key:
-        return "not in use"
-    try:
-        req = urllib.request.Request("https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {key}"})
-        d = json.load(urllib.request.urlopen(req, timeout=6))["data"]
-        left = d.get("limit_remaining")
-        return f"{usd(float(d.get('usage') or 0))} used on this key in all" + (f", {usd(float(left))} left of its limit" if left is not None else ", no limit set")
-    except Exception as ex:
-        return f"couldn't check ({type(ex).__name__})"
 
 
 def monid_balance():

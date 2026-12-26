@@ -1,6 +1,6 @@
 """Chat with the agent in this terminal: real clock, real model, the DynamoDB table in AWS.
 
-  AWS_PROFILE=personal uv run python -m orbit.local
+  AWS_PROFILE=personal SARVAM_API_KEY=... uv run python -m orbit.local
 """
 import logging
 import queue
@@ -9,6 +9,7 @@ import time
 import uuid
 
 from . import agent, clock, swiggy  # noqa: F401  swiggy adds its tools, which the live bot doesn't have yet
+from .sarvam import Sarvam
 
 UID = "owner"
 
@@ -16,7 +17,7 @@ UID = "owner"
 def main():
     logging.basicConfig(level=logging.WARNING)
     chat, lab = queue.Queue(), queue.Queue()
-    deps = agent.Deps(model=agent.Claude(), send=lambda uid, t, choices=None: print(f"\n  bot> {t}{' (yes or no)' if choices else ''}\nyou> ", end="") or uuid.uuid4().hex,
+    deps = agent.Deps(model=Sarvam(), send=lambda uid, t, choices=None: print(f"\n  bot> {t}{' (yes or no)' if choices else ''}\nyou> ", end="") or uuid.uuid4().hex,
                       enqueue=lambda ev: (lab if ev["type"] == "research" else chat).put(ev))
 
     def worker(q):

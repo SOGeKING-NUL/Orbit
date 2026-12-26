@@ -26,11 +26,11 @@ from . import actions, guard, ical, monid, prompts, store, tools
 
 log = logging.getLogger("orbit")
 
-CHEAP_MODEL = "claude-haiku-5-5"  # takes over once the month's cap is spent
-CHAT_MODEL = os.environ.get("CHAT_MODEL", "claude-sonnet-5-5")
-TASK_MODEL = os.environ.get("TASK_MODEL", "claude-sonnet-5-5")
+CHEAP_MODEL = "sarvam-105b-conversations"  # no thinking, so fewer tokens: takes over once the month's cap is spent
+CHAT_MODEL = os.environ.get("CHAT_MODEL", "sarvam-105b")
+TASK_MODEL = os.environ.get("TASK_MODEL", "sarvam-105b")
 WAKE_MODEL = os.environ.get("WAKE_MODEL", TASK_MODEL)  # messages the bot starts: timers, research results
-MONTHLY_USD_CAP = float(os.environ.get("MONTHLY_USD_CAP", "8"))  # model spend per calendar month (UTC); Haiku after that
+MONTHLY_USD_CAP = float(os.environ.get("MONTHLY_USD_CAP", "8"))  # model spend per calendar month (UTC); CHEAP_MODEL after that
 MAX_CALLS, MAX_SECONDS = 8, 120
 DUE_GRACE = timedelta(minutes=2)
 TZ = ZoneInfo(prompts.TZ)
@@ -43,8 +43,9 @@ just text me when you need something, like "remind me to pay rent on the 5th" or
 
 which city are you in?"""
 # $ per million tokens: input, output, cache write, cache read
-PRICES = {"claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01), "claude-sonnet-5-5": (2, 10, 2.5, 0.10),
-          "claude-opus-5-5": (4, 20, 5, 0.20)}
+# Sarvam's changelog of August 2026 (29.28, 73.2 and 10.98 rupees). Its pricing page shows about a third of that until the end of 2026,
+# so this errs on the high side. ponytail: one price for both, no separate one is listed for the conversations model
+PRICES = {"sarvam-105b": (0.40, 1.00, 0.40, 0.15), "sarvam-105b-conversations": (0.40, 1.00, 0.40, 0.15)}
 
 
 @dataclass
@@ -1069,24 +1070,3 @@ def record_spend(now, model, resp, uid="-"):
     if usd:
         store.add_spend(now, usd)  # the cap's running total
         store.add_cost(now, model, usd, uid)  # the admin page's ledger
-
-
-# ---- the real model -----------------------------------------------------------
-
-class Claude:
-    def __init__(self):
-        import anthropic
-        # Claude's own key when there is one, else OpenRouter: same request format, its own model names
-        key = None if os.environ.get("ANTHROPIC_API_KEY") else os.environ.get("OPENROUTER_API_KEY")
-        self.openrouter = bool(key)
-        via = {"base_url": "https://openrouter.ai/api", "api_key": key} if key else {}
-        self.client = anthropic.Anthropic(timeout=120, max_retries=1, **via)  # a turn plus one slow call fits the Lambda limit
-
-    def __call__(self, model, system, tools, messages, effort, max_tokens):
-        name = "anthropic/" + re.sub(r"-(\d+)-(\d+)$", r"-\1.\2", model) if self.openrouter else model
-        kw = dict(model=name, max_tokens=max_tokens, messages=messages,
-                  system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                  output_config={"effort": effort}, **({"tools": tools} if tools else {}))  # a turn with no tools sends none, not an empty list
-        if "haiku" in model or self.openrouter:  # no server-side fallback here; a refusal ends the turn and recover() takes over
-            return self.client.messages.create(**kw)
-        return self.client.beta.messages.create(**kw, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
