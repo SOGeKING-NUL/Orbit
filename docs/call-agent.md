@@ -135,7 +135,7 @@ Workspace settings, for the privacy of the people called:
 1. Open **test agent**, choose **Chat**, and put made-up values in **Setup**, for example `to_name` Meera, `for_name` Kabir, `ask` "whether the cake order is ready", `can_say` "the order is under Kabir's name", `may_agree` "nothing", `language` hindi.
 2. Look at the first line and at one reply that uses a name. If you see `{{to_name}}`, braces or the word "nothing" where a value belongs, a variable is not a chip yet.
 3. Do it again with **Voice**. Listen for: names said properly, the whole opening line, no "रहा हूँ" from a woman's voice, and that it really hangs up after its goodbye.
-4. Open the version selector next to the agent's name and choose **Commit agent**. Drafts are not live. Note the version number, such as `4` for `v4`. **Every later change needs a new commit and the new number in the setting below.**
+4. Open the version selector next to the agent's name and choose **Commit agent**. Drafts are not live, and committing opens the next draft at once: after `v4` is committed the top bar says `v5 · Draft`. The number you need is the highest one marked **Committed** in that menu, such as `4`. **Every later change needs a new commit and the new number in the setting below.**
 
 ## 6. Get a number and store the settings
 
@@ -171,19 +171,20 @@ Workspace settings, for the privacy of the people called:
 
    Then delete the file. Until both parameters are there, Orbit says that calling isn't set up. For the local chat, give it both as `SARVAM_CALLS` and `SARVAM_CALLS_KEY` in the environment. It shares the live bot's limits.
 
-Make the first real call to your own second phone.
+Make the first real call to your own second phone. If it is refused with a 404, `App '...' not found`, look at `app_version` first: with the right agent ID, that is what Sarvam answered for a version that didn't exist.
 
 ## Not settled by Sarvam's docs
 
-Read on 26 December 2026; Orbit has not placed a real call yet.
+Read on 26 December 2026. Orbit has placed one real call since, the same day; what it settled is marked.
 
 - **Whether typed `{{name}}` works in the instructions.** The two pages disagree, hence the chips.
-- **Whether the per-call opening line is spoken word for word.** The field for it exists but has no description. On one real call on 26 December 2026 Sarvam's own Hindi greeting was spoken in place of the pasted one, because its translation hadn't been regenerated. So after changing a greeting, regenerate its translation and commit again. Orbit compares the first line of every call with the card and says so when it was a different one.
+- **Whether the per-call opening line is spoken word for word.** In Hindi it was, on that one call, going by Sarvam's transcript. English hasn't been tried. On an earlier test call from the dashboard Sarvam's own Hindi greeting was spoken in place of the pasted one, because its translation hadn't been regenerated. So after changing a greeting, regenerate its translation and commit again. Orbit compares the first line of every call with the card and says so when it was a different one.
 - **Whether Voicemail off means the voicemail box is not detected at all.** Then the agent hears the recorded greeting as if a person said it, and the instructions tell it to hang up. A call that voicemail picks up is charged.
 - **Whether "Protect sensitive info" also blanks the transcript Orbit reads.** If phone numbers or times come back masked, turn it off.
 - **How the agent hangs up.** "End call" is a built-in tool that is always there, but not its exact name or how the model is told about it.
 - **How to turn recording off, and the shortest time recordings can be kept.** The dashboard gives an error naming the minimum.
-- **What script the other person's words arrive in** (Devanagari or Latin). The rehearsal assumes Devanagari for Hindi.
+- **What script the other person's words arrive in.** Settled for Hindi: Devanagari, and English words are spelled in it too.
+- **What an unanswered, busy or voicemail call looks like**, and whether Sarvam redials by itself. The one real call was picked up at the first try. Its result was there less than a minute after it ended.
 
 ## What the rehearsal covers
 
