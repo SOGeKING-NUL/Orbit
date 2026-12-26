@@ -34,7 +34,11 @@ Hi {{to_name}}, this is Orbit, an AI assistant calling for {{for_name}}. This ca
 
 ## 3. Paste the instructions
 
-Paste this under **Instructions**. Then go through it and replace every `{{name}}` with the real variable: delete it, type `@` and pick the variable, so that it shows as a chip. Sarvam's docs write a variable in text as `{name}` on one page and `{{name}}` on another, so typed braces may not be filled in. `current_date` and `current_day` are Sarvam's own variables and are in the same `@` list.
+Paste this under **Instructions**. Then go through it and replace every `{{name}}` with the real variable: delete it, type `@` and pick the variable, so that it shows as a chip. `current_date` and `current_day` are Sarvam's own variables and are in the same `@` list.
+
+Or let Claude do it through Sarvam's own server (`claude mcp add --transport http sarvam-voice-agents https://mcp.sarvam.ai/voice-agents`, then sign in): the agent stores a chip as `{{name}}`, so the text below goes in as it is.
+
+If the voice you choose is a man's, change "speak of yourself as a woman ("रही हूँ", "बता दूँगी")" to "as a man ("रहा हूँ", "बता दूँगा")".
 
 ```text instructions
 # Who you are
@@ -177,7 +181,6 @@ Make the first real call to your own second phone. If it is refused with a 404, 
 
 Read on 26 December 2026. Orbit has placed one real call since, the same day; what it settled is marked.
 
-- **Whether typed `{{name}}` works in the instructions.** The two pages disagree, hence the chips.
 - **Whether the per-call opening line is spoken word for word.** In Hindi it was, on that one call, going by Sarvam's transcript. English hasn't been tried. On an earlier test call from the dashboard Sarvam's own Hindi greeting was spoken in place of the pasted one, because its translation hadn't been regenerated. So after changing a greeting, regenerate its translation and commit again. Orbit compares the first line of every call with the card and says so when it was a different one.
 - **Whether Voicemail off means the voicemail box is not detected at all.** Then the agent hears the recorded greeting as if a person said it, and the instructions tell it to hang up. A call that voicemail picks up is charged.
 - **Whether "Protect sensitive info" also blanks the transcript Orbit reads.** If phone numbers or times come back masked, turn it off.
@@ -194,7 +197,7 @@ One model plays the caller with the text above, another plays the person called,
 
 The last run of all 14 scenes, on the text as it now stands (26 December 2026), passed 11. The misses were the first two below, and one barber talk where it asked again for a time that was already taken; that scene then passed 6 times out of 6.
 
-The `short-yes` scene comes from the first real call. The agent then had a shorter script, and it checked the same answer twice and called the owner's assignment "आपका assignment". Rehearsed, that shorter script failed the scene 10 times out of 10 (questions and goodbyes; the "आपका" slip never came up in typing). The text above passed it 8 times out of 8. No real call has been made with it yet.
+The `short-yes` scene comes from the first real call. The agent then had a shorter script, and it checked the same answer twice and called the owner's assignment "आपका assignment". Rehearsed, that shorter script failed the scene 10 times out of 10 (questions and goodbyes; the "आपका" slip never came up in typing). The text above passed it 8 times out of 8. On the real agent in text chat it asked once, checked once, kept whose assignment it was, gave the right date, and changed to English when asked. No real call has been made with it yet.
 
 What it still gets wrong:
 
