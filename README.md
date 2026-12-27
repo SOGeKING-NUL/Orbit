@@ -7,7 +7,7 @@ A personal assistant on Telegram that will also make phone calls for you. "Check
 - [x] Every model call on Sarvam (`sarvam-105b`), in place of Claude: `orbit/sarvam.py`
 - [ ] Photos and PDFs read by Sarvam Document AI (the model reads text only, so for now Orbit says it can't open them)
 - [ ] Spoken replies with Sarvam text-to-speech
-- [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first (`orbit/calls.py`): one real call answered and understood on 26 December 2026, and one that came back busy on 27 December, both run by hand; not deployed to the live bot yet
+- [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first (`orbit/calls.py`): two real calls answered and understood (26 and 27 December 2026) and one that came back busy, all run by hand; not deployed to the live bot yet
 - [x] Voice notes transcribed by Sarvam speech-to-text
 
 ## Where the code comes from
@@ -89,7 +89,7 @@ Models are set with `CHAT_MODEL`, `WAKE_MODEL` and `TASK_MODEL`, all `sarvam-105
 
 "Ask my barber to push tomorrow's 5pm to 7, anything between 6 and 9 is fine." Orbit shows a card with the number, the opening line, what it asks, what it can tell them and what it can agree to. After a yes, a Sarvam voice agent makes one call, in Hindi or English. When it ends, Orbit says what the other person said.
 
-**Two real calls so far.** On 26 December 2026 `orbit/calls.py` placed one to the owner's own phone and read the result back: answered, 36 seconds, Rs 3.90 before GST, and by Sarvam's transcript it opened word for word with the line on the card. The second, on 27 December, came back busy: no charge, and Orbit read it as not picked up. Both were started by hand, not from Telegram. The tests and evals still run on a pretend Sarvam (`evals/fake_calls.py`). Until the settings below exist, Orbit offers to write a message instead.
+**Three real calls so far.** On 26 December 2026 `orbit/calls.py` placed one to the owner's own phone and read the result back: answered, 36 seconds, Rs 3.90 before GST, and by Sarvam's transcript it opened word for word with the line on the card. The second, on 27 December, came back busy: no charge, and Orbit read it as not picked up. The third, the same day and with the longer script, was answered: 24 seconds, Rs 3.70, one question and one check, and it moved to English when the other person did. All three were started by hand, not from Telegram. The tests and evals still run on a pretend Sarvam (`evals/fake_calls.py`). Until the settings below exist, Orbit offers to write a message instead.
 
 - Setup, once: `docs/call-agent.md` has the agent's instructions and dashboard settings, renting a number, and storing the `/orbit/sarvam_calls` and `/orbit/sarvam_calls_key` parameters. It also lists what the docs leave open, to check on the first real call.
 - The opening line is written by code, not the model: it says this is Orbit, an AI assistant, who it calls for, and that the call is recorded. If the call opened with something else, Orbit says so when it tells how it went.
