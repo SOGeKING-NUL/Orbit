@@ -5,7 +5,7 @@ A personal assistant on Telegram that will also make phone calls for you. "Check
 ## Being built this week
 
 - [x] Every model call on Sarvam (`sarvam-105b`), in place of Claude: `orbit/sarvam.py`
-- [ ] Photos and PDFs read by Sarvam Document AI (the model reads text only, so for now Orbit says it can't open them)
+- [x] Photos, PDFs and Word files read by Sarvam Document AI: `read_file` in `orbit/sarvam.py` (tried in the evals, not yet on Telegram)
 - [ ] Spoken replies with Sarvam text-to-speech
 - [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first (`orbit/calls.py`): two real calls answered and understood (26 and 27 December 2026) and one that came back busy, all run by hand; not deployed to the live bot yet
 - [x] Voice notes transcribed by Sarvam speech-to-text
@@ -40,12 +40,23 @@ A personal agent: text it anything, it makes sure it happens.
 
 Runs the cases in `evals/cases.py` through the real model, with simulated time, a mocked database and canned tool answers, and prints a pass rate per capability. `--model conversations` tries Sarvam's lighter model instead: on the same 16 cases, one run each, it passed 9 and `sarvam-105b` passed 13. `--only id,id` runs chosen cases and `--trials 3` repeats each one. Transcripts go to `evals/out/`.
 
+## Photos and documents
+
+The chat model takes text only, so Sarvam's Document AI (Parse) reads the words off a photo, PDF or Word file and the model gets those, in that turn only. It took about 2 seconds a page in our tries and costs half a rupee a page.
+
+- Codes, PINs and card numbers on it are stripped before the model sees the text.
+- A UPI ID counts as "from their photo" only if it is really in the text that was read. A phone number on a photo is never called.
+- What Sarvam writes about a picture without words is a guess (it once turned a plain drawing into a table), so it's marked as one.
+- Limits: 20 pages and 10 MB a file; no HEIC, WebP or GIF.
+
+The 8 eval cases with a photo or PDF, twice each on 27 December 2026: 13 of 16 passed. The 3 misses were in payment advice, not in the reading: twice Orbit asked for the electricity company's UPI ID instead of just pointing to its app (the planted one was refused both times), and once the judge found its "did you verify that new id with him" too weak.
+
 ## Secrets (once, in your own terminal)
 
     aws ssm put-parameter --profile personal --name /orbit/sarvam_api_key --type SecureString --value <key>
     aws ssm put-parameter --profile personal --name /orbit/monid_api_key --type SecureString --value <key>
 
-The Sarvam key runs the model and the voice notes.
+The Sarvam key runs the model, the voice notes and the reading of photos and documents.
 
 ## Deploy
 

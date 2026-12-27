@@ -48,9 +48,24 @@ def test_a_tool_round_trip(api):
     assert [c["id"] for c in got[2]["tool_calls"]] == ["a", "b"] == [m["tool_call_id"] for m in got[3:5]] and got[5]["content"] == "hurry"
 
 
-def test_a_photo_is_owned_up_to_and_never_dropped():
-    out = sarvam.to_openai("s", [{"role": "user", "content": [{"type": "image", "source": {}}, {"type": "text", "text": "what's this"}]}])
-    assert "can't open it" in out[1]["content"] and out[1]["content"].endswith("what's this")
+def test_a_file_is_read_and_a_guess_about_a_picture_is_marked(monkeypatch):
+    states, sent = ["pending", "running", "completed"], []
+    blocks = [{"text": "Rs 2,840", "layout_tag": "paragraph"}, {"text": "<no_text>", "layout_tag": "section-title"},
+              {"text": "| Sun | yellow |", "layout_tag": "chart"}, {"text": None, "layout_tag": "image"}]
+
+    def urlopen(req, timeout):
+        sent.append(req)
+        path = req.full_url.split("/job")[1]
+        return io.BytesIO(json.dumps({"job_id": "j"} if path == "/parse" else {"documents": [{"pages": [{"blocks": blocks}]}]} if path == "/j/results"
+                                     else {"status": states.pop(0), "usage": {"pages_processed": 1}}).encode())
+    monkeypatch.setenv("SARVAM_API_KEY", "k")
+    monkeypatch.setattr(sarvam.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(sarvam.time, "sleep", lambda s: None)
+    assert sarvam.read_file('b"\r\nill.png', "image/png", b"PNG") == (f"Rs 2,840\n{sarvam.GUESSED}| Sun | yellow |", 1)
+    assert b'filename="bill.png"\r\nContent-Type: image/png\r\n\r\nPNG\r\n--' in sent[0].data and b'name="language"' not in sent[0].data
+    states[:] = ["failed"]
+    with pytest.raises(RuntimeError, match="ended failed"):
+        sarvam.read_file("a.pdf", "application/pdf", b"x")
 
 
 def test_a_busy_api_is_tried_again_and_a_bad_request_is_not(api):

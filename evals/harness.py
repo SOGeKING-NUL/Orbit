@@ -31,7 +31,7 @@ class Sim:
 
     def __init__(self, case, model):
         from orbit import agent, tools
-        from orbit.sarvam import Sarvam
+        from orbit.sarvam import Sarvam, read_file
         self.agent, self.uid, self.now = agent, "u1", T0
         self.buttons, self.sent = {}, []  # what the last card offers; emails that really went out
         if "email" in case:
@@ -72,6 +72,7 @@ class Sim:
         self.files_sent = []  # ids of kept files the bot sent back
         self.deps = agent.Deps(model=run_model, send=self.send, enqueue=enqueue, now=lambda: self.now,
                                fetch=lambda meta: (FILES / meta["name"]).read_bytes(),
+                               read=lambda uid, meta, data: read_file(meta["name"], meta["mime"], data)[0],
                                send_file=lambda uid, meta: self.files_sent.append(meta["name"]))
         tools.RUN.clear()
         tools.RUN.update({n: canned(n, f) for n, f in {**NOTHING, **case.get("tools", {}), **self.offer_food(case)}.items()})

@@ -17,7 +17,7 @@ import boto3
 from datetime import datetime, timezone
 
 from . import agent, calls, clock, gmail, store, web
-from .sarvam import Sarvam
+from .sarvam import Sarvam, form, read_file
 
 logging.getLogger().setLevel(logging.INFO)
 log = logging.getLogger("orbit")
@@ -257,7 +257,8 @@ def webhook(event, _ctx):
     return {"statusCode": 200}
 
 
-READABLE = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}
+READABLE = {"image/jpeg", "image/png", "image/tiff", "application/pdf",  # what Sarvam's Document AI takes
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 FILE_LIMIT = 10_000_000
 
 
@@ -287,6 +288,19 @@ def fetch(meta):
         log.exception("couldn't fetch a file they sent")
 
 
+def read(uid, meta, data):
+    try:
+        words, pages = read_file(meta["name"], meta["mime"], data)
+    except Exception:
+        log.exception("couldn't read a file they sent")
+        return None
+    try:
+        store.add_cost(datetime.now(timezone.utc), "sarvam", pages * SARVAM_USD_PER_PAGE, uid)
+    except Exception:
+        log.exception("couldn't log a file's cost")
+    return words
+
+
 def send_file(uid, meta):
     if not uid.lstrip("-").isdigit():
         return log.info("file to %s: %s", uid, meta.get("name"))
@@ -294,11 +308,12 @@ def send_file(uid, meta):
     tg("send" + kind.capitalize(), chat_id=int(uid), **{kind: meta["id"]})
 
 
-DEPS = agent.Deps(model=Sarvam(), send=send, enqueue=enqueue, fetch=fetch, send_file=send_file)
+DEPS = agent.Deps(model=Sarvam(), send=send, enqueue=enqueue, fetch=fetch, read=read, send_file=send_file)
 
 
 SARVAM = "https://api.sarvam.ai/speech-to-text"
 SARVAM_USD_PER_MIN = 0.006  # ponytail: list price (about 30 rupees an hour); check dashboard.sarvam.ai if the bill disagrees
+SARVAM_USD_PER_PAGE = 0.006  # half a rupee a page of a photo or document
 STT = {"model": "saaras:v4", "mode": "codemix", "language_code": "unknown"}  # codemix: Hindi in Devanagari, English in Latin
 
 
@@ -312,12 +327,8 @@ def sarvam(path, body=None, method="POST"):
 
 def transcribe_short(audio, name, mime):
     """Up to 30 s: one request, the answer in the response."""
-    b = uuid.uuid4().hex
-    body = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in STT.items())
-    body += (f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: {mime}\r\n\r\n'.encode()
-             + audio + f"\r\n--{b}--\r\n".encode())
-    req = urllib.request.Request(SARVAM, data=body, headers={
-        "api-subscription-key": os.environ["SARVAM_API_KEY"], "Content-Type": f"multipart/form-data; boundary={b}"})
+    body, kind = form(STT, name, mime, audio)
+    req = urllib.request.Request(SARVAM, data=body, headers={"api-subscription-key": os.environ["SARVAM_API_KEY"], "Content-Type": kind})
     return json.load(urllib.request.urlopen(req, timeout=30))["transcript"]
 
 

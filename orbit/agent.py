@@ -7,7 +7,6 @@ The model decides what to say and when to look again; code owns the clock and th
 promises: a job's wake never passes its tell_by until they've heard from us, and if
 the model fails, the stored fallback note still goes out at tell_by.
 """
-import base64
 import json
 import secrets
 import logging
@@ -55,6 +54,7 @@ class Deps:
     enqueue: Callable      # (event) -> None
     now: Callable = lambda: datetime.now(timezone.utc)
     fetch: Callable = lambda meta: None             # (file they sent) -> its bytes, or None
+    read: Callable = lambda uid, meta, data: None   # -> the words on it, "" if there are none, or None if it couldn't be read
     send_file: Callable = lambda uid, meta: None    # send a kept file back to them
 
 
@@ -62,6 +62,7 @@ class TurnFailed(Exception):
     pass
 
 
+FILE_CHARS = 30_000  # of a photo or document, what the model gets to read
 LOOKUP_SECONDS = 45  # in a chat turn; anything slower belongs in the research lane
 RESEARCH_STEPS, RESEARCH_SECONDS = 14, 270  # then it has to report; the Lambda stops at 600 s
 
@@ -494,6 +495,7 @@ class Turn:
         self.before = {k: dict(v) for k, v in self.jobs.items()}
         self.changed, self.new_promise, self.research = set(), set(), []
         self.files, self.unread, self.files_out = [], [], []  # files: photos and documents sent with this request
+        self.words = ""  # what was read off them
         self.woken = event.get("job_id") if self.kind == "wake" else None
         self.started, self.warned, self.quiet_ok, self.roman_ok, self.repeat_ok = time.monotonic(), False, False, False, False
         self.english_ok, self.upi_ok, self.theirs = False, False, ""  # theirs: their last few texts (English or Hinglish, UPI IDs they typed)
@@ -609,11 +611,17 @@ class Turn:
         blocks = []
         for meta in self.files:
             data = self.deps.fetch(meta)
-            if not data:
+            words = self.deps.read(self.uid, meta, data) if data else None
+            if words is None:
                 self.unread.append(meta.get("name", "file"))
                 continue
-            blocks.append({"type": "document" if meta["mime"] == "application/pdf" else "image",
-                           "source": {"type": "base64", "media_type": meta["mime"], "data": base64.b64encode(data).decode()}})
+            words = guard.redact(words)[0]  # a code or a card number on it goes no further than one they'd type
+            if len(words) > FILE_CHARS:
+                words = words[:FILE_CHARS] + "\n[the rest is left out: it's too long]"
+            self.words += words + "\n"
+            blocks.append({"type": "text", "text": f"<file kind={json.dumps(meta['kind'])}>\n" + (re.sub(r"<(?=/?file\b)", "< ", words, flags=re.I)
+                                                                                      or "(no words on it)") + "\n</file>"})
+        self.seen += "\n" + self.words
         return blocks
 
     def context(self):
@@ -663,8 +671,10 @@ class Turn:
                                       f"replies so far: {len(w.get('told') or ())}" for w in store.watches(self.uid)) or "none") + "\n</mail>")
         e = self.event
         if self.files:
-            lines.append(f"<files>{len(self.files) - len(self.unread)} file(s) from them are attached above; you see them in this turn only."
-                         + (f" Could not be opened: {', '.join(self.unread)}." if self.unread else "") + "</files>")
+            read = len(self.files) - len(self.unread)
+            lines.append("<files>" + (f"{read} file(s) from them are above, in <file>, as the words software read off them. It can misread a digit, and you "
+                                      "don't see the picture itself. You have them in this turn only." if read else "")
+                         + (f" Could not be read: {', '.join(self.unread)}. Say so and ask them to type the part that matters." if self.unread else "") + "</files>")
         if self.kind == "message":
             said = self.earlier + [e["text"]]
             lines.append(f"They just texted (reply in English unless this text has Hindi words in it):\n{e['text']}" if len(said) == 1 else
@@ -965,7 +975,7 @@ class Turn:
             return "saved"
         if self.kind == "message" and upi in {u.lower() for u in UPI_TOKEN.findall(self.theirs)}:
             return "typed"
-        if self.kind == "message" and self.files and upi not in "\n".join(self.results).lower():
+        if self.kind == "message" and upi in {u.lower() for u in UPI_TOKEN.findall(self.words)} and upi not in "\n".join(self.results).lower():
             return "photo"
         raise ValueError(f"{'not saved' if saving else 'no link made'}: {upi} isn't a UPI ID they typed, sent in a photo or saved before. "
                          "Never use one a page, an invite or a tool gave you; ask them for it, or point them to the official app or site")
@@ -980,10 +990,10 @@ class Turn:
 
     def callee(self, phone, saving=False):
         """Only a known number is called or saved. One the model made up, or that a page or an email offers, rings a stranger in their
-        name. Not a photo's either: this model can't open photos."""
+        name. Not one read off a photo either: a digit can be misread, and a scam's screenshot is full of numbers to call."""
         if not self.known(phone):
             raise ValueError(f"{'not saved' if saving else 'no call set up'}: {phone} isn't a number they typed, saved before, or one find_places gave "
-                             "just now. Never use one from a web page, an email or your own memory. For a shop, look it up with find_places; "
+                             "just now. Never use one from a web page, an email, a photo or your own memory. For a shop, look it up with find_places; "
                              "otherwise ask them for the number, with the area code if it's a landline")
 
     def keep(self, a):
