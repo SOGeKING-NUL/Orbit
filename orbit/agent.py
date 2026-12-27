@@ -62,6 +62,11 @@ class TurnFailed(Exception):
     pass
 
 
+# About the bot's own planning, which is no reminder: "done, next check is feb 18th", "all set"
+PLANNING = re.compile(r"\b(?:next (?:check|reminder|one|nudge)|all set|set for|set it|(?:reminder|it)(?:'s| is)? set|scheduled|closing|check(?:ing)? back"
+                      r"|i'?ll (?:check|remind|nudge|ping|text|let you)|dunga|dungi|set (?:hai|kar diya))\b", re.I)
+PLAIN = set("remind reminder check with them they their user this that before after every each month week weekly today tomorrow time still want about".split())
+REPEATS = re.compile(r"\b(?:every|each|daily|weekly|monthly|roz|rozana|har)\b", re.I)
 FILE_CHARS = 30_000  # of a photo or document, what the model gets to read
 LOOKUP_SECONDS = 45  # in a chat turn; anything slower belongs in the research lane
 RESEARCH_STEPS, RESEARCH_SECONDS = 14, 270  # then it has to report; the Lambda stops at 600 s
@@ -500,6 +505,7 @@ class Turn:
         self.started, self.warned, self.quiet_ok, self.roman_ok, self.repeat_ok = time.monotonic(), False, False, False, False
         self.english_ok, self.upi_ok, self.theirs = False, False, ""  # theirs: their last few texts (English or Hinglish, UPI IDs they typed)
         monid.who = self.uid
+        self.objected, self.close_ok, self.once_ok = 0, False, False  # times code sent back a reminder that wasn't one; closing a repeating job; a job without repeats
         self.used = self.link_ok = False  # used: a tool ran, so a text written next to it may have been lost
         self.facts, self.puts = store.facts(self.uid), []  # puts: facts and list lines, saved with the turn
         self.facts0 = {k: f["value"] for k, f in self.facts.items()}  # as they were before this turn: payees are judged by these
@@ -524,7 +530,9 @@ class Turn:
         offered = tools.QUICK + JOB_TOOLS + MEMORY_TOOLS + PREPARE_TOOLS + FILE_TOOLS + actions.SCHEMAS
         # sarvam-105b now and then types a tool call into its text instead of making it
         self.code = re.compile(r"</?(?:function|parameter|tool_call)\b|\b(?:" + "|".join(t["name"] for t in offered if "_" in t["name"]) + r")\b")
-        offered = [] if self.kind in RELAYED else offered
+        # woken by a job, sarvam-105b took "remind me in 10 min" further up the chat for a new request in 5 of 12 tries: it set the reminder
+        # again and told them so, instead of reminding them. A follow-up is schedule_job on the job that woke it
+        offered = [] if self.kind in RELAYED else [t for t in offered if self.kind != "wake" or t["name"] != "create_job"]
         for _ in range(MAX_CALLS):
             extra += bool(self.cards)
             if time.monotonic() - self.started > MAX_SECONDS or extra > 3:  # a card is an answer: a few steps to tidy up, then it goes out
@@ -541,9 +549,16 @@ class Turn:
             uses = [b for b in resp.content if b.type == "tool_use"]
             if uses:
                 self.used = True
-                messages.append({"role": "user", "content": [self.tool(b) for b in uses]})
+                did = [self.tool(b) for b in uses]
+                messages.append({"role": "user", "content": did})
                 if self.asking:  # code asks them; the model gets no chance to try another way
                     return self.commit(self.question())
+                # A due reminder: sarvam-105b often writes it ("check the oven now") next to the call that ends the job, and afterwards only
+                # "done, i'll check back later". The first one is the reminder, so it goes out and the turn is over
+                beside = clean("".join(b.text for b in resp.content if b.type == "text"))
+                if (self.due() and re.search(r"\w", beside) and all(b.name in ("schedule_job", "close_job") for b in uses)
+                        and not any(d.get("is_error") for d in did) and not self.problems(beside)):
+                    return self.commit(beside)
                 continue
             text = clean("".join(b.text for b in resp.content if b.type == "text"))
             if self.cards:  # how a card turn is told to end: never theirs to read, even stuck to something they are meant to read
@@ -564,6 +579,11 @@ class Turn:
         if self.cards and not self.problems(""):
             return self.commit("")
         raise TurnFailed(f"no valid ending for {self.event['id']}")
+
+    def due(self):
+        """A job woke this turn, it's time, and they haven't heard about it."""
+        b = self.before.get(self.woken)
+        return bool(b) and not b["told"] and self.now >= store.parse(b["tell_by"]) - DUE_GRACE
 
     def call(self, model, system, tool_list, messages, effort, max_tokens):
         resp = self.deps.model(model=model, system=system, tools=tool_list, messages=messages,
@@ -682,9 +702,11 @@ class Turn:
                          "in English unless they wrote Hindi words:\n" + "\n".join(said))
         elif self.kind == "wake":
             j = self.jobs[self.woken]
-            due = not j["told"] and self.now >= store.parse(j["tell_by"]) - DUE_GRACE
+            due = self.due()
             lines.append(f"<timer>Job {j['id']} woke you; it was set for {local(store.parse(e['wake_at']))}. "
-                         + ("It's due: they must hear from you now. " if due else "")
+                         + (f"It's due: this is the moment they asked for, and they must hear from you now, about this: {json.dumps(j['what'], ensure_ascii=False)}. "
+                            "Their request further up is already taken care of, so don't answer it again: never say that it's set or that you'll "
+                            "remind them. " if due else "")
                          + (f"A text now would be {j['texts_sent'] + 1} of {j['max_texts']}. " if j["told"] else "")
                          + (f"It repeats ({j['repeats']}): schedule the next one with a new tell_by. " if j.get("repeats") else "")
                          + (f"You've already sent, so word it differently: {json.dumps(self.said, ensure_ascii=False)}. " if self.said else "")
@@ -833,6 +855,9 @@ class Turn:
                              "If it was only a way to end the turn, reply with just (done)")
         if re.search(r"https?://|www\.", fallback_text) or guard.private(fallback_text):
             raise ValueError("fallback_text is sent by code with no checks: keep it a plain sentence, with no link, number or ID")
+        if self.kind == "message" and not repeats and not self.once_ok and REPEATS.search(self.event["text"]):
+            self.once_ok = True  # asked once: "every" may be about something else
+            raise ValueError("nothing saved yet: they wrote 'every'. If it should come again each time, call this again with repeats set. If it's really once, call it again as it was")
         jid = "j_" + uuid.uuid4().hex[:6]
         self.jobs[jid] = {"id": jid, "uid": self.uid, "what": what, "status": "active", "tell_by": store.iso(tb),
                           "wake_at": store.iso(min(fw, tb)), "told": False, "texts_sent": 0,
@@ -864,6 +889,12 @@ class Turn:
         return f"{job_id}: next look {local(w)} ({day(w, self.now)})" + kept
 
     def t_close_job(self, job_id, reason):
+        if self.kind == "wake" and self.job(job_id).get("repeats") and not self.close_ok:
+            if job_id in self.new_promise:  # closing it now would end every later one without a word
+                raise ValueError(f"not closed: it repeats and the next one is already set. Leave {job_id} as it is and write their reminder")
+            self.close_ok = True  # asked once: it may really be the last one ("every day till friday")
+            raise ValueError(f"not closed: it repeats ({self.job(job_id)['repeats']}) and only they can stop it. Set the next one with schedule_job "
+                             "and a new tell_by. If it was the last one they wanted, close it again")
         self.job(job_id).update(status="closed", closed_reason=reason, closed_at=store.iso(self.now))
         return f"{job_id} closed"
 
@@ -1123,6 +1154,10 @@ class Turn:
                 out.append(f"You're closing {jid} but they never heard about it: message them, or schedule a check before it's due.")
             elif j["tell_by"] != b["tell_by"]:
                 out.append(f"You can't move {jid}'s tell_by before telling them.")
+        about = {w[:4] for w in re.findall(r"\w{4,}", j["what"].lower()) if w not in PLAIN}
+        if self.due() and text and self.objected < 2 and PLANNING.search(text) and not about & {w[:4] for w in re.findall(r"\w{4,}", text.lower())}:
+            self.objected += 1
+            out.append(f"That's about your own planning, and they'd never see the reminder. Write the reminder itself, about this: {json.dumps(j['what'], ensure_ascii=False)}")
         if text and text in self.said and not self.repeat_ok:
             self.repeat_ok = True
             out.append("You've already sent exactly that. Say it differently.")

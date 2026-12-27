@@ -5,7 +5,7 @@ terraform {
   # State lives in S3 (versioned, encrypted, private). The bucket name has the account id in it, so it's given at init:
   #   terraform init -backend-config="bucket=orbit-tfstate-<account id>"
   backend "s3" {
-    key          = "orbit/terraform.tfstate"
+    key          = "orbit-sarvam/terraform.tfstate"
     region       = "ap-south-1"
     profile      = "personal"
     encrypt      = true
@@ -20,8 +20,11 @@ terraform {
 provider "aws" {
   region  = var.region
   profile = var.profile
-  default_tags { tags = { project = "orbit" } }
+  default_tags { tags = { project = local.name } }
 }
+
+# Not "orbit": that is the original bot, running in the same account.
+locals { name = "orbit-sarvam" }
 
 variable "region" { default = "ap-south-1" }
 variable "profile" { default = "personal" }
@@ -30,7 +33,7 @@ variable "heartbeat_url" { default = "" } # healthchecks.io ping URL
 data "aws_caller_identity" "me" {}
 
 resource "aws_dynamodb_table" "main" {
-  name         = "orbit"
+  name         = local.name
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "pk"
   range_key    = "sk"
@@ -57,21 +60,21 @@ resource "aws_dynamodb_table" "main" {
 # ---- queues ------------------------------------------------------------------
 
 resource "aws_sqs_queue" "chat_dlq" {
-  name       = "orbit-chat-dlq.fifo"
+  name       = "${local.name}-chat-dlq.fifo"
   fifo_queue = true
 }
 
 resource "aws_sqs_queue" "chat" {
-  name                       = "orbit-chat.fifo"
+  name                       = "${local.name}-chat.fifo"
   fifo_queue                 = true
   visibility_timeout_seconds = 660
   redrive_policy             = jsonencode({ deadLetterTargetArn = aws_sqs_queue.chat_dlq.arn, maxReceiveCount = 3 })
 }
 
-resource "aws_sqs_queue" "research_dlq" { name = "orbit-research-dlq" }
+resource "aws_sqs_queue" "research_dlq" { name = "${local.name}-research-dlq" }
 
 resource "aws_sqs_queue" "research" {
-  name                       = "orbit-research"
+  name                       = "${local.name}-research"
   visibility_timeout_seconds = 660
   redrive_policy             = jsonencode({ deadLetterTargetArn = aws_sqs_queue.research_dlq.arn, maxReceiveCount = 2 })
 }
@@ -85,7 +88,7 @@ data "archive_file" "code" {
 }
 
 resource "aws_iam_role" "fn" {
-  name = "orbit-fn"
+  name = "${local.name}-fn"
   assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "lambda.amazonaws.com" }
   }] })
@@ -107,8 +110,9 @@ resource "aws_iam_role_policy" "fn" {
     Resource = [aws_sqs_queue.chat.arn, aws_sqs_queue.research.arn] },
     { Effect = "Allow", Action = "sqs:GetQueueAttributes", Resource = [aws_sqs_queue.chat_dlq.arn, aws_sqs_queue.research_dlq.arn] },
     { Effect = "Allow", Action = "ce:GetCostAndUsage", Resource = "*" }, # the admin page's AWS line
-    { Effect = "Allow", Action = "ssm:GetParameter",
-    Resource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.me.account_id}:parameter/orbit/*" },
+    { Effect = "Allow", Action = "ssm:GetParameter",                     # its own secrets, and the keys it shares with the original bot, but none of that bot's own
+      Resource = [for n in ["${local.name}/*", "orbit/monid_api_key", "orbit/sarvam_api_key", "orbit/sarvam_calls", "orbit/sarvam_calls_key"] :
+    "arn:aws:ssm:${var.region}:${data.aws_caller_identity.me.account_id}:parameter/${n}"] },
   ] })
 }
 
@@ -131,7 +135,7 @@ locals {
 
 resource "aws_lambda_function" "fn" {
   for_each         = local.fns
-  function_name    = "orbit-${each.key}"
+  function_name    = "${local.name}-${each.key}"
   role             = aws_iam_role.fn.arn
   runtime          = "python3.13"
   architectures    = ["arm64"]
@@ -145,7 +149,7 @@ resource "aws_lambda_function" "fn" {
 
 resource "aws_cloudwatch_log_group" "fn" {
   for_each          = local.fns
-  name              = "/aws/lambda/orbit-${each.key}"
+  name              = "/aws/lambda/${local.name}-${each.key}"
   retention_in_days = 30
 }
 
@@ -187,7 +191,7 @@ output "webhook_url" { value = aws_lambda_function_url.webhook.function_url }
 
 # Payment pages and the admin page live on the same address; the code reads it from here (an env var would be a cycle).
 resource "aws_ssm_parameter" "public_url" {
-  name  = "/orbit/public_url"
+  name  = "/${local.name}/public_url"
   type  = "String"
   value = trimsuffix(aws_lambda_function_url.webhook.function_url, "/")
 }
@@ -195,7 +199,7 @@ resource "aws_ssm_parameter" "public_url" {
 # ---- the clock ---------------------------------------------------------------
 
 resource "aws_iam_role" "scheduler" {
-  name = "orbit-scheduler"
+  name = "${local.name}-scheduler"
   assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "scheduler.amazonaws.com" }
   }] })
@@ -209,7 +213,7 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 resource "aws_scheduler_schedule" "clock" {
-  name                = "orbit-clock"
+  name                = "${local.name}-clock"
   schedule_expression = "rate(1 minute)"
   flexible_time_window { mode = "OFF" }
   target {

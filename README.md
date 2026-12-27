@@ -5,9 +5,9 @@ A personal assistant on Telegram that will also make phone calls for you. "Check
 ## Being built this week
 
 - [x] Every model call on Sarvam (`sarvam-105b`), in place of Claude: `orbit/sarvam.py`
-- [x] Photos, PDFs and Word files read by Sarvam Document AI: `read_file` in `orbit/sarvam.py` (tried in the evals, not yet on Telegram)
+- [x] Photos, PDFs and Word files read by Sarvam Document AI: `read_file` in `orbit/sarvam.py` (tried in the evals, not yet with a photo sent on Telegram)
 - [ ] Spoken replies with Sarvam text-to-speech
-- [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first (`orbit/calls.py`): two real calls answered and understood (26 and 27 December 2026) and one that came back busy, all run by hand; not deployed to the live bot yet
+- [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first (`orbit/calls.py`): two real calls answered and understood (26 and 27 December 2026) and one that came back busy, all run by hand; the live bot has the feature, but no call has been started from Telegram yet
 - [x] Voice notes transcribed by Sarvam speech-to-text
 
 ## Where the code comes from
@@ -55,14 +55,19 @@ The 8 eval cases with a photo or PDF, twice each on 27 December 2026: 13 of 16 p
 
     aws ssm put-parameter --profile personal --name /orbit/sarvam_api_key --type SecureString --value <key>
     aws ssm put-parameter --profile personal --name /orbit/monid_api_key --type SecureString --value <key>
+    aws ssm put-parameter --profile personal --name /orbit-sarvam/telegram_bot_token --type SecureString --value <token from @BotFather>
+
+`/orbit-sarvam/` also needs `telegram_webhook_secret`, `telegram_pair_code` and `admin_key`: long random strings you make up.
 
 The Sarvam key runs the model, the voice notes and the reading of photos and documents.
 
 ## Deploy
 
-**Not from this repo yet.** `infra/main.tf` still has the names and the state file of the original bot, so applying it would overwrite that bot. It needs its own names first.
+Live since 27 December 2026 as [@Orbit_2669bot](https://t.me/Orbit_2669bot). Only its owner and the people they invite get an answer. Everything in AWS is named `orbit-sarvam`, with its own table, queues and state file, next to the original bot in the same account. The two share only the Sarvam and Monid keys and the calling settings.
 
     bash build.sh && cd infra && terraform init -backend-config="bucket=orbit-tfstate-<account id>" && terraform apply
+
+Then, once, point Telegram's `setWebhook` at the `webhook_url` output, with `telegram_webhook_secret` as its `secret_token` and `["message", "callback_query"]` as `allowed_updates`. The first chat to open `https://t.me/<bot>?start=<telegram_pair_code>` becomes the owner, for good.
 
 Terraform's state is in that S3 bucket (private, versioned, encrypted, with a lock file), so any machine with the `personal` AWS profile can deploy.
 
@@ -84,7 +89,7 @@ Add an `Action(card, key, run)` to `RUN` in `orbit/actions.py` and its tool desc
 
 `<webhook url>/admin` shows what everything costs this month (model, Monid, Sarvam, AWS), per person, plus provider balances and stuck queues. Sign in with any user name and the password from:
 
-    aws ssm get-parameter --name /orbit/admin_key --with-decryption --query Parameter.Value --output text --profile personal
+    aws ssm get-parameter --name /orbit-sarvam/admin_key --with-decryption --query Parameter.Value --output text --profile personal
 
 The webhook url is `terraform output webhook_url`. AWS figures come from Cost Explorer and are kept for 12 hours (each refresh costs $0.01).
 
@@ -144,6 +149,6 @@ Setup, once:
 2. Google Auth Platform → Audience: External, then Publish app (In production). Nobody has to be added by hand.
 3. Data access → add the scopes `https://www.googleapis.com/auth/gmail.send` and `https://www.googleapis.com/auth/gmail.readonly`. Google asks for every scope to be listed here; the only documented effect of an unlisted one is the unverified-app warning.
 4. Clients → Web application. Authorised redirect URI: `<public_url>/gmail`.
-5. `aws ssm put-parameter --name /orbit/google_client_id --type SecureString --value ...` and the same for `/orbit/google_client_secret`.
+5. `aws ssm put-parameter --name /orbit-sarvam/google_client_id --type SecureString --value ...` and the same for `/orbit-sarvam/google_client_secret`. Not done for the live bot yet, so it says email isn't set up.
 
 Known limits while unverified: people see Google's "unverified app" screen and tap through it; at most 100 people can ever connect (for the project's lifetime, it can't be reset). A sign-in also ends if it goes unused for six months or they change their Google password; the bot then tells them to send `/gmail` again. Verification lifts the cap (gmail.send is a sensitive scope: verification, no security assessment). gmail.readonly is a restricted scope: Google's rules allow it unverified only for personal use by a few people you know, and verifying it adds a yearly outside security assessment. Take `/replies` away before opening Orbit to strangers unless that's done. Some people report Google showing "This app is blocked" instead of the warning when an unverified app asks for a restricted scope; if `/replies` does that, plain `/gmail` still works.

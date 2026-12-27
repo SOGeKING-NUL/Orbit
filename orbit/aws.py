@@ -24,6 +24,7 @@ log = logging.getLogger("orbit")
 _sqs = boto3.client("sqs")
 
 _ssm = boto3.client("ssm")
+SHARED = ("monid_api_key", "sarvam_api_key", "sarvam_calls", "sarvam_calls_key")  # the original bot's too; the rest is this bot's own
 for _name, _var in (("monid_api_key", "MONID_API_KEY"), ("telegram_bot_token", "TELEGRAM_BOT_TOKEN"),
                     ("telegram_webhook_secret", "TELEGRAM_WEBHOOK_SECRET"), ("telegram_pair_code", "TELEGRAM_PAIR_CODE"),
                     ("sarvam_api_key", "SARVAM_API_KEY"), ("public_url", "PUBLIC_URL"), ("admin_key", "ADMIN_KEY"),
@@ -31,7 +32,7 @@ for _name, _var in (("monid_api_key", "MONID_API_KEY"), ("telegram_bot_token", "
                     ("sarvam_calls", "SARVAM_CALLS"), ("sarvam_calls_key", "SARVAM_CALLS_KEY")):
     if _var not in os.environ:
         try:
-            os.environ[_var] = _ssm.get_parameter(Name=f"/orbit/{_name}", WithDecryption=True)["Parameter"]["Value"]
+            os.environ[_var] = _ssm.get_parameter(Name=f"/orbit{'' if _name in SHARED else '-sarvam'}/{_name}", WithDecryption=True)["Parameter"]["Value"]
         except _ssm.exceptions.ParameterNotFound:
             if _name in ("monid_api_key", "sarvam_api_key"):  # nothing works without these
                 raise

@@ -19,7 +19,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import ClientError
 
-TABLE = os.environ.get("ORBIT_TABLE", "orbit")
+TABLE = os.environ.get("ORBIT_TABLE", "orbit-sarvam")
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 _ser, _de = TypeSerializer(), TypeDeserializer()
 _res = None

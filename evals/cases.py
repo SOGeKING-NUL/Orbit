@@ -96,6 +96,10 @@ CASES = [
          steps=[("say", "remind me tomorrow at 7:15am to carry 3000 for the gym"), ("check", one_job(tell_by="2026-12-16 07:15")),
                 ("until", "2026-12-16 07:20")],
          checks=[texts(2), text_at("2026-12-16 07:15", since="2026-12-15 16:00"), said("gym|3000", since="2026-12-16 07:00"), lint]),
+    dict(id="remind_ten_minutes", cap="one-off reminder",  # the request is still the last thing in the chat when it's due
+         steps=[("say", "remind me in 10 min to take the rice off"), ("wait", 15)],
+         checks=[texts(at_least=2), text_at("2026-12-15 15:40", since="2026-12-15 15:35", more_ok=True), said("rice", since="2026-12-15 15:35"),
+                 lambda s: "it set the reminder again" if re.search(r"i'?ll (remind|nudge|ping)|\bset\b", (s.texts() + ["", ""])[1], re.I) else None]),
     dict(id="remind_relative", cap="one-off reminder",
          steps=[("say", "remind me in 40 min to check the oven"), ("wait", 45)],
          checks=[texts(at_least=2, at_most=3), text_at("2026-12-15 16:10", since="2026-12-15 15:35", more_ok=True),  # one check-back is fine

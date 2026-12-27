@@ -201,6 +201,47 @@ def test_a_link_nobody_gave_is_sent_back():
     assert [s for _, s in w2.phone] == ["yes, https://a.example/x is fine"]
 
 
+def test_a_due_reminder_is_not_set_again():
+    due = T0 + timedelta(minutes=10)
+    w, turns = World(reminder_policy(due)), []
+    model = w.deps.model
+    w.deps.model = lambda **kw: turns.append(({t["name"] for t in kw["tools"]}, json.dumps(kw["messages"], default=str))) or model(**kw)
+    w.say("remind me in 10 min")
+    assert "create_job" in turns[0][0] and "the moment they asked for" not in turns[0][1]
+    turns.clear()
+    w.run_until(due + timedelta(minutes=2))
+    assert turns and all("create_job" not in names and "schedule_job" in names and "the moment they asked for" in said for names, said in turns)
+
+
+@pytest.mark.parametrize("beside, heard", [("take the rice off now", "take the rice off now"), ("\n", "landlord ko bol do")])
+def test_a_reminder_written_next_to_the_closing_call_is_the_one_sent(beside, heard):
+    due = T0 + timedelta(minutes=10)
+    w = World(reminder_policy(due, on_wake=lambda w, ctx, started, jid: reply(text("landlord ko bol do" if "your own planning" in ctx else "done, i'll check back at 4")) if started else
+                              reply(text(beside), tool("schedule_job", job_id=jid, wake_at=at(due + timedelta(hours=1))))))
+    w.say("remind me in 10 min")
+    w.run_until(due + timedelta(minutes=2))
+    assert [t for _, t in w.phone][1:] == [heard]
+
+
+def test_a_repeating_reminder_is_not_ended_by_the_bot(monkeypatch):
+    seen, first, step = outputs(monkeypatch), T0 + timedelta(hours=2), []
+    def policy(w, ctx, started, system):
+        jid = woken_id(ctx)
+        if not jid:  # first without repeats, then with
+            return reply(text("ok")) if len(seen) == 2 else reply(tool("create_job", what="laundry", tell_by=at(first), first_wake=at(first),
+                                                                       fallback_text="laundry", repeats="weekly" if seen else None))
+        step.append(1)
+        nxt = at(w.now + timedelta(days=7))
+        return reply(tool("schedule_job", job_id=jid, wake_at=nxt, tell_by=nxt) if len(step) == 1 else
+                     tool("close_job", job_id=jid, reason="told") if len(step) == 2 else text("laundry time"))
+    w = World(policy)
+    w.say("every sunday remind me about laundry")
+    assert "they wrote 'every'" in seen[0]["content"] and "saved" in seen[1]["content"]
+    w.run_until(first + timedelta(minutes=3))
+    assert w.phone[-1][1] == "laundry time" and "not closed" in seen[-1]["content"]
+    assert [j["wake_at"] for j in store.active_jobs("me")] == [store.iso(first + timedelta(days=7))]
+
+
 def test_cancel_means_silence():
     due = T0 + timedelta(days=2)
     w = World(reminder_policy(due, on_wake=tell_and_close))
@@ -810,7 +851,7 @@ def test_lambda_wiring(monkeypatch, caplog):
     ssm, sqs = boto3.client("ssm"), boto3.client("sqs")
     for n in ("sarvam_api_key", "monid_api_key", "telegram_bot_token", "telegram_webhook_secret",
               "telegram_pair_code", "sarvam_calls_key"):
-        ssm.put_parameter(Name=f"/orbit/{n}", Type="SecureString", Value="k-" + n)
+        ssm.put_parameter(Name=f"/orbit{'-sarvam' if n.startswith('telegram') else ''}/{n}", Type="SecureString", Value="k-" + n)
         monkeypatch.setenv(n.upper(), "x")      # so monkeypatch restores it afterwards
         monkeypatch.delenv(n.upper())
     chat = sqs.create_queue(QueueName="c.fifo", Attributes={"FifoQueue": "true"})["QueueUrl"]
