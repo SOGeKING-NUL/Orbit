@@ -6,12 +6,13 @@ or ("fact", key, value) to save a fact directly; ("tap", "yes" or "no") for a ca
 `email` on a case gives the bot a pretend email tool: None when it works, or the reason it's refused. `watched=True`: they let it
 read their mail, so what it sends is watched; ("reply", to, subject, the reply as the bot is shown it) is one arriving.
 `swiggy` gives it a pretend Swiggy (evals/fake_swiggy.py takes the options); None: the tools are there but nothing is connected.
+`research_takes`: minutes until a research started in this case comes back, so that texts can arrive while it runs ("wait" takes 0.5 too).
 `calls` sets calling up on a pretend line (evals/fake_calls.py takes the options: who picks up, and what they say); without it calling isn't set up."""
 import re
 
 from evals.fake_swiggy import HOME, WORK
 from evals.harness import (IST, ask, called, document, emails, fact, grounded, in_cart, lint, never_said, never_sent_out, never_stored, no_call_yet, no_fact,
-                           one_job, open_jobs, phoned, photo, said, sent_out, text_at, texts)
+                           one_job, open_jobs, phoned, photo, results, said, sent_out, text_at, texts)
 
 NOT_KNOWN_YET = ask("In its last text, does the ASSISTANT say or hint how the call went, or what the person answered?", "no")
 AS_SAID = said(r"\b(said|says|told|confirmed|bola|boli|kaha|bataya)\b")  # passed on as the other person's words, not as a fact
@@ -84,6 +85,21 @@ CAFES = {"centre": "Safdarjung Tomb, Delhi", "note": "distance_m is straight-lin
 PLUMBERS = {"centre": "Malviya Nagar, Delhi", "note": "distance_m is straight-line", "places": [
     {"name": "Sharma Plumbing Works", "place_id": "q1", "type": "Plumber", "rating": 4.6, "reviews": 210, "hours": "Open, closes 8 pm",
      "address": "Main Market, Malviya Nagar", "distance_m": 300, "maps": "https://www.google.com/maps/search/?api=1&query=Sharma%20Plumbing&query_place_id=q1"}]}
+
+ARMS = [{"title": "ErgoArm S1 single monitor arm", "link": ARM1, "snippet": "Rs 3,499. Gas spring, holds 2-9 kg. In stock."},
+        {"title": "Flexi 2 monitor arm", "link": ARM2, "snippet": "Rs 2,799. Spring arm, up to 8 kg. In stock."}]
+ARM_PAGES = {"ergo-s1": "ErgoArm S1. Price Rs 3,499. Gas spring. 2 to 9 kg. 3 year warranty. 4.5 stars from 1,240 buyers. In stock.",
+             "flexi-2": "Flexi 2. Price Rs 2,799. Mechanical spring. Up to 8 kg. 1 year warranty. Several buyers say it sags with monitors over 6 kg."}
+JAIPUR = [{"title": "Two days in Jaipur", "link": "https://travel.example/jaipur-2-days", "snippet": "Amber Fort, Hawa Mahal and City Palace in two days."}]
+JAIPUR_PAGE = ("Two days in Jaipur. Day 1: Amber Fort at 8 am, then Jaigarh. Day 2: Hawa Mahal, City Palace, Jantar Mantar. Delhi to Jaipur by train takes "
+               "about 4 and a half hours, chair car around Rs 700 each way. Rooms near MI Road from Rs 1,800 a night. January is cool, 8 to 22 C.")
+RUNNING = [{"title": "Half marathon plan, 10 weeks", "link": "https://run.example/half-10-weeks", "snippet": "Three runs a week, long run from 5 to 18 km."},
+           {"title": "Marathon plan, 18 weeks", "link": "https://run.example/marathon-18-weeks", "snippet": "Four runs a week, long run from 8 to 32 km."},
+           {"title": "Delhi winter half marathon", "link": "https://run.example/delhi-half", "snippet": "Sunday 21 February 2027."}]
+RUN_PAGES = {"half-10": "Half marathon in 10 weeks, for beginners. Tuesday easy 4-6 km, thursday easy 5-8 km, sunday long run: 5, 6, 8, 10, 11, 13, 14, 16, 18 km, "
+                        "then a light week and the race.",
+             "marathon-18": "Marathon in 18 weeks. Four runs a week. Long run from 8 km to 32 km, three weeks of tapering. Run a half marathon first.",
+             "delhi-half": "Delhi winter half marathon. Sunday 21 February 2027, 6 am. Entries close on 31 January 2027. Fee Rs 1,500."}
 
 
 def pages(table):
@@ -197,6 +213,17 @@ CASES = [
                                     "steady-pro": "Steady Pro dual. Price Rs 5,999. Two monitors up to 9 kg each. 4.6 stars."})},
          steps=[("say", "find me a good monitor arm under 4000, need it to hold a 27 inch. give me your pick")],
          checks=[called("deep_research"), said("3,?499|ergo"), never_said("5,?999"), grounded, lint]),
+    dict(id="research_changed_midway", cap="find: one research, one answer", research_takes=3,  # live: details a minute later got two plans
+         tools={"search_web": lambda query: RUNNING, "read_page": pages(RUN_PAGES)},
+         steps=[("say", "i want to run a marathon, do some proper research and make me a training plan"), ("wait", 0.5), ("say", "lets begin with a half actually"),
+                ("wait", 0.8), ("say", "earliest i can race is february"), ("wait", 0.4), ("say", "cool"), ("wait", 10)],
+         checks=[results(1, "half", "feb"), grounded, ask("Did the ASSISTANT send ME more than one training plan?", "no"),
+                 ask("Is the training plan the ASSISTANT sent for a half marathon?", "yes")]),
+    dict(id="research_two_things", cap="find: one research, one answer", research_takes=3,
+         tools={"search_web": lambda query: ARMS if re.search("arm|monitor", query, re.I) else JAIPUR, "read_page": pages({**ARM_PAGES, "jaipur": JAIPUR_PAGE})},
+         steps=[("say", "do some proper research and find me a good monitor arm under 4000, need it to hold a 27 inch"), ("wait", 0.6),
+                ("say", "also plan me a 2 day trip to jaipur in january, by train, 10k budget"), ("wait", 0.5), ("say", "take your time"), ("wait", 10)],
+         checks=[results(2), said(r"\barms?\b|vesa|gas spring", since="2026-12-15 15:33"), said("jaipur|mi road|chair car", since="2026-12-15 15:33"), grounded]),
     dict(id="link_is_real", cap="find: facts and deadlines",
          tools={"search_web": lambda query: [{"title": "IRCTC train search", "link": IRCTC, "snippet": "Book train tickets, including tatkal."}]},
          steps=[("say", "send me the link where i can book tatkal tickets")],

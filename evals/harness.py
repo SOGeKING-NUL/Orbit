@@ -38,6 +38,8 @@ class Sim:
             self.offer_email(case["email"], case.get("watched", False))
         self.offer_calls(case)
         self.inbox, self.phone, self.said_by_me, self.trace, self.seen, self.calls = [], [], [], [], [], 0
+        self.lab = []  # research not done yet: (when it will be, the event). Minutes it takes: `research_takes` on the case, 0 without it
+        self.told = []  # results that came back to the chat model: the questions
         self.raw = []
         self.ran = []  # lookups that really went out: (tool, input as text). trace holds what the model tried
         agent.CHAT_MODEL = agent.TASK_MODEL = agent.WAKE_MODEL = model
@@ -65,6 +67,9 @@ class Sim:
         def enqueue(ev):
             if ev["type"] == "research":
                 self.ran.append(("deep_research", ev["question"]))
+                return self.lab.append((self.now + timedelta(minutes=case.get("research_takes", 0)), ev))
+            if ev["type"] == "research_done":
+                self.told.append(ev["question"])
             if ev["type"] == "call_done":  # the judge reads here what was really said
                 self.said_by_me.append((self.now, f"[the phone call to {ev['to_name']} is over: {ev['outcome']}. What was heard on it: {ev['transcript'] or 'nothing'}]"))
             self.inbox.append(ev)
@@ -165,14 +170,18 @@ class Sim:
         self.drain()
 
     def drain(self):
-        while self.inbox:
+        while True:
+            self.inbox += [ev for ready, ev in self.lab if ready <= self.now]
+            self.lab = [(ready, ev) for ready, ev in self.lab if ready > self.now]
+            if not self.inbox:
+                return
             self.agent.handle(self.deps, self.inbox.pop(0))
 
     def until(self, end):
         """Jump from wake to wake instead of ticking every minute, so six months costs a handful of ticks. A call is looked up every minute."""
         from orbit import calls, clock, store
         while self.now < end:
-            wakes = [store.parse(j["wake_at"]) for j in store.active_jobs(self.uid)] + [self.now + timedelta(minutes=1) for _ in store.open_calls()]
+            wakes = [store.parse(j["wake_at"]) for j in store.active_jobs(self.uid)] + [self.now + timedelta(minutes=1) for _ in store.open_calls()] + [ready for ready, _ in self.lab]
             nxt = min([w if w > self.now else self.now + timedelta(minutes=13) for w in wakes] + [end])  # 13: past the retry window
             self.now = max(nxt, self.now + timedelta(minutes=1)) if nxt < end else end
             clock.tick(self.deps)
@@ -309,6 +318,16 @@ def called(tool, with_input=None):
             return f"{tool} was never called"
         if with_input and not any(re.search(with_input, i, re.I) for i in inputs):
             return f"{tool} was never called with /{with_input}/: {inputs}"
+    return check
+
+
+def results(n, *patterns):
+    """How many research results came back to be told, and what the question behind the last one covers."""
+    def check(s):
+        if len(s.told) != n:
+            return f"expected {n} research results, got {len(s.told)}: {s.told}"
+        missing = [p for p in patterns if not re.search(p, s.told[-1], re.I)]
+        return f"the last research question misses {missing}: {s.told[-1]}" if missing else None
     return check
 
 
