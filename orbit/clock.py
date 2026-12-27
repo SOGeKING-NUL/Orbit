@@ -1,14 +1,9 @@
 """Runs once a minute. Hands out due wakes, rescues stuck ones, retries undelivered messages."""
-import logging
-import os
-import urllib.request
 from datetime import timedelta
 
 from . import agent, store
 
-log = logging.getLogger("orbit")
 STUCK = timedelta(minutes=12)   # longer than the Lambda limit (10 min), so the turn has crashed
-HEARTBEAT = os.environ.get("HEARTBEAT_URL")  # healthchecks.io: alerts if the clock stops
 
 
 def tick(deps, only=None):
@@ -33,8 +28,3 @@ def tick(deps, only=None):
     for msg in store.pending_outbox(now - timedelta(minutes=1)):
         if not only or msg["uid"] == only:
             agent.deliver(deps, msg)
-    if HEARTBEAT:
-        try:
-            urllib.request.urlopen(HEARTBEAT, timeout=5)
-        except Exception:
-            log.warning("heartbeat failed")
