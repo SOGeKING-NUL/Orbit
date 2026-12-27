@@ -103,7 +103,7 @@ def reminder_policy(tell_by, first_wake=None, on_wake=None):
         if jid:
             return on_wake(w, ctx, started, jid)
         if "remind" in ctx and not started:
-            return reply(tool("create_job", what="landlord ko shower ka bolna", tell_by=at(tell_by),
+            return reply(tool("create_job", what="landlord ko shower ka bolna, sunday night", tell_by=at(tell_by),
                               first_wake=at(first_wake or tell_by), fallback_text="landlord ko shower ka bolna tha na, aaj bol do"))
         if "cancel" in ctx and not started:
             return reply(tool("close_job", job_id=re.search(r"(j_\w+):", ctx).group(1), reason="they cancelled"))
@@ -223,10 +223,11 @@ def test_a_reminder_written_next_to_the_closing_call_is_the_one_sent(beside, hea
     assert [t for _, t in w.phone][1:] == [heard]
 
 
-def test_planning_talk_is_no_reminder_before_the_deadline_either():
+@pytest.mark.parametrize("talk", ["next check set for feb 18", "next sunday 9pm too", "set for next sunday 9pm. it'll keep coming every sunday night"])
+def test_planning_talk_is_no_reminder_before_the_deadline_either(talk):
     wake, deadline = T0 + timedelta(hours=2), T0 + timedelta(hours=9)
     w = World(reminder_policy(deadline, first_wake=wake, on_wake=lambda w, ctx, started, jid: reply(
-        text("landlord ko bol do" if "your own planning" in ctx else "next check set for feb 18")) if started else
+        text("landlord ko bol do" if "your own planning" in ctx else talk)) if started else
         reply(tool("schedule_job", job_id=jid, wake_at=at(deadline)))))
     w.say("remind me")
     w.run_until(wake + timedelta(minutes=2))
@@ -416,7 +417,7 @@ def test_chat_hands_slow_lookups_to_research(monkeypatch):
     monkeypatch.setitem(tools.RUN, "search_web", lambda query: ran.append(query) or "x")
     turn = object.__new__(agent.Turn)
     turn.started, turn.facts, turn.results, turn.mine, turn.seen, turn.allowed = agent.time.monotonic(), {}, [], "", "", set()
-    turn.kind, turn.earlier, turn.event, turn.ran, turn.details = "wake", [], {}, set(), {}
+    turn.kind, turn.earlier, turn.event, turn.ran, turn.details, turn.looked = "wake", [], {}, set(), {}, 0
     assert not turn.tool(tool("search_web", query="a")).get("is_error")
     assert "deep_research" in turn.tool(tool("marketplace", query="a", city="Delhi"))["content"]
     turn.started -= agent.LOOKUP_SECONDS + 1
@@ -581,6 +582,10 @@ def test_hindi_from_a_voice_note_counts_as_hinglish():
     w = World(lambda w, ctx, started, system: reply(text("theek hai, kal 9 baje yaad dila dunga")))
     w.say("(voice note) \u0915\u0932 \u0938\u0941\u092c\u0939 9 \u092c\u091c\u0947 \u092f\u093e\u0926 \u0926\u093f\u0932\u093e \u0926\u0947\u0928\u093e")
     assert [s for _, s in w.phone] == ["theek hai, kal 9 baje yaad dila dunga"]
+    seen = []
+    w3 = World(lambda w, ctx, started, system: seen.append(ctx) or reply(text("ye raha, kal tak khula hai")))
+    w3.say("28th waale event ka link dena")                            # live: this counted as English, so the answer had to be too
+    assert len(seen) == 1
     w2 = World(lambda w, ctx, started, system: reply(text("will ping you to call abhi about the bata shoes")))
     w2.say("remind me to call abhi about the shoes from bata")         # names, not Hindi
     assert [s for _, s in w2.phone] == ["will ping you to call abhi about the bata shoes"]
@@ -622,7 +627,8 @@ def test_a_voice_note_never_says_it_cant_be_one():
 
 @pytest.mark.parametrize("said, hour, minute, questioned", [
     ("remind me at 9 baje gym", 9, 30, True), ("(voice note) \u0915\u0932 9 \u092c\u091c\u0947 gym", 9, 0, False), ("remind me at 7:15am", 7, 15, False),
-    ("remind me in 40 min", 9, 30, False), ("train at 9pm, remind me at 8pm", 20, 0, False)])
+    ("remind me in 40 min", 9, 30, False), ("train at 9pm, remind me at 8pm", 20, 0, False), ("remind me at 12am", 23, 50, True),
+    ("ping me in the morning, i'm meeting her at 2pm", 8, 0, False)])
 def test_a_reminder_is_set_for_the_time_they_named(monkeypatch, said, hour, minute, questioned):
     seen = outputs(monkeypatch)
     when = at((T0 + timedelta(days=1)).astimezone(IST).replace(hour=hour, minute=minute, second=0, microsecond=0))
@@ -646,6 +652,62 @@ def test_a_dash_is_not_an_answer():
     w = World(policy)
     w.say("cancel my plan")
     assert [s for _, s in w.phone] == ["open the app, then profile, then cancel"]
+
+
+@pytest.mark.parametrize("hour, means", [(2, "all mean today, Wed 16 Dec 2026"), (5, "tomorrow (kal) is Thu 17 Dec 2026")])
+def test_past_midnight_tomorrow_is_the_day_they_wake_up_to(hour, means):
+    seen = []
+    w = World(lambda w, ctx, started, system: seen.append(ctx) or reply(text("ok")))
+    w.now = datetime(2026, 12, 16, hour, 36, tzinfo=IST)
+    w.say("ping me in the morning")
+    assert means in seen[0]
+
+
+def test_past_midnight_a_day_late_is_questioned_once(monkeypatch):
+    seen = outputs(monkeypatch)
+    def world(when):
+        def policy(w, ctx, started, system):
+            if any("saved j_" in o["content"] for o in seen):
+                return reply(text("ok"))
+            return reply(tool("create_job", what="gym fees", tell_by=at(when), first_wake=at(when), fallback_text="gym fees"))
+        w = World(policy)
+        w.now = datetime(2026, 12, 16, 0, 40, tzinfo=IST)
+        return w
+    world(datetime(2026, 12, 17, 9, 0, tzinfo=IST)).say("kal subah 9 baje yaad dilana gym fees")
+    assert ["they mean today, Wednesday" in o["content"] for o in seen] == [True, False]  # and what it insists on is kept
+    seen.clear()
+    world(datetime(2026, 12, 16, 9, 0, tzinfo=IST)).say("kal subah 9 baje yaad dilana gym fees", eid="second")
+    assert len(seen) == 1
+
+
+PLAN = ("Your target is the Tigerhill marathon on 17 July, with the New Delhi Marathon in February as a half test.\n\n"
+        "Run three or four easy runs a week. Add one faster session a week from March, once the base is solid, and build the long run up to three hours by June.\n\n"
+        "Keep about 15,000 rupees aside, most of it for shoes. I couldn't confirm the registration date yet, so check the race site in January.\n\n"
+        "Rest two days a week.")
+
+
+def test_a_plan_is_written_out():
+    stack = "\n\n".join(["plan for 30 weeks\n3 to 4 easy runs weekly\nlong runs up to 3 hours by june\ntaper 2 to 3 weeks before race"] * 5)
+    assert agent.clean(PLAN) == PLAN and not agent.notes(PLAN)                      # a long answer keeps its capitals and full stops
+    assert agent.clean(PLAN.lower().replace("tigerhill", "Tigerhill")[:-1]).startswith("Your target is the Tigerhill marathon") and agent.clean(PLAN[:-1]) == PLAN
+    assert agent.written_out("see click2race.com. i'd book by rs. 500, e.g. now.\n\nhttps://a.in/x is it") == "See click2race.com. I'd book by rs. 500, e.g. now.\n\nhttps://a.in/x is it."
+    assert agent.long(stack) and agent.notes(stack) and not agent.long("sure\n\nbook it here https://a.in/" + "x" * 900)
+    w = World(lambda w, ctx, started, system: reply(text(PLAN if "reads like notes" in ctx else stack)))
+    w.say("make me a marathon plan")
+    assert [t for _, t in w.phone] == [PLAN]
+
+
+def test_a_turn_that_only_searches_is_made_to_answer(monkeypatch):
+    seen = outputs(monkeypatch)
+    monkeypatch.setitem(tools.RUN, "search_web", lambda query: [{"title": "x", "link": "https://run.example/r"}])
+    w = World(lambda w, ctx, started, system: reply(text("it's https://run.example/r")) if seen and seen[-1].get("is_error") else reply(tool("search_web", query="run")))
+    w.say("give link")
+    assert [t for _, t in w.phone] == ["it's https://run.example/r"] and len(seen) == agent.LOOKUPS + 1
+
+
+def test_whatsapp_is_only_written_on_a_whatsapp_link():
+    assert agent.clean("the site [open in whatsapp](https://www.newdelhimarathon.com/x)") == "the site [newdelhimarathon.com](https://www.newdelhimarathon.com/x)"
+    assert agent.clean("[Open in WhatsApp](https://wa.me/91?text=hi)") == "[Open in WhatsApp](https://wa.me/91?text=hi)"
 
 
 def test_day_names():
@@ -974,6 +1036,10 @@ def test_lambda_wiring(monkeypatch, caplog):
                                     'google.com</a>. or wait')
     n = len(calls); aws.send("5", "first bit\n\nsecond bit")
     assert [c[1]["text"] for c in calls[n:]] == ["first bit", "second bit"]
+    n = len(calls); aws.send("5", PLAN)
+    assert [c[1]["text"] for c in calls[n:]] == [PLAN]  # a plan is one message
+    n = len(calls); aws.send("5", "\n\n".join(["Run. " * 300] * 5))
+    assert len(calls) - n == 3 and all(len(c[1]["text"]) < 4000 for c in calls[n:])  # and nothing of a very long one is lost
 
     # friends: the owner makes a one-use link, it lets one person in, and nobody else gets an answer
     def waiting():

@@ -64,14 +64,19 @@ class TurnFailed(Exception):
 
 
 # About the bot's own planning, which is no reminder: "done, next check is feb 18th", "all set"
-PLANNING = re.compile(r"\b(?:next (?:check|reminder|one|nudge)|all set|set for|set it|(?:reminder|it)(?:'s| is)? set|scheduled|closing|check(?:ing)? back"
+PLANNING = re.compile(r"\b(?:next (?:check|reminder|one|nudge|time|week|month|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|all set|set for|set it|(?:reminder|it)(?:'s| is)? set|scheduled|closing|check(?:ing)? back"
                       r"|i'?ll (?:check|remind|nudge|ping|text|let you)|dunga|dungi|set (?:hai|kar diya))\b", re.I)
 NO_VOICE = re.compile(r"\b(?:can['’]?t|cannot|unable to|don['’]?t|not able to) (?:send|do|make|record|speak)\b[^.\n]{0,25}\b(?:voice|audio|recording)"
                       r"|\bonly (?:send )?text\b|\b(?:what|something) to (?:record|say)\b|\brecord (?:it|this) yourself\b", re.I)
-PLAIN = set("remind reminder check with them they their user this that before after every each month week weekly today tomorrow time still want about".split())
+PLAIN = set("remind reminder check with them they their user this that before after every each month week weekly today tomorrow time still want about "
+            "monday tuesday wednesday thursday friday saturday sunday morning afternoon evening night tonight next".split())
 CLOCK = re.compile(r"(?<![\d:.])(\d{1,2})(?:[:.](\d\d))?\s*(?:am\b|pm\b|a\.m|p\.m|baje\b|bje\b|o['’]?clock\b|बजे)", re.I)  # a time they named: "9 baje", "7:15am"
 REPEATS = re.compile(r"\b(?:every|each|daily|weekly|monthly|roz|rozana|har)\b", re.I)
+LONG = 400  # characters. A text longer than this is a plan or an explanation, not chat
+NIGHT_WORDS = re.compile(r"\b(?:tomorrow|tmrw?|kal|morning|subah|afternoon|dopahar|evening|shaam)\b|कल|सुबह|दोपहर|शाम", re.I)
+NIGHT_ENDS = 5  # am. Until then "tomorrow" is the day they'll wake up to
 FILE_CHARS = 30_000  # of a photo or document, what the model gets to read
+LOOKUPS = 4  # in a chat turn. Turns that went well took three at most; asked for a link, sarvam-105b searched eight times over and never answered
 LOOKUP_SECONDS = 45  # in a chat turn; anything slower belongs in the research lane
 RESEARCH_STEPS, RESEARCH_SECONDS = 14, 270  # then it has to report; the Lambda stops at 600 s
 
@@ -148,7 +153,7 @@ UPI_ID = re.compile(r"^[\w.-]{2,}@[a-z][a-z0-9]+$", re.I)
 UPI_TOKEN = re.compile(r"(?<![\w.@-])[\w.-]{2,}@[a-z][a-z0-9]+(?![\w.@-])", re.I)  # a whole UPI ID; an email's domain has a dot, so it isn't one
 # Hindi words that are never English names or brands (no abhi, bata, gaya, matlab, lena: people and shops are called that)
 HINDI = re.compile(r"\b(?:bol|bolo|batao|haan|nahi|nahin|kya|kyun?|theek|thik|ac+h+a|hai|hain|hoga|jayega|karo|karna|kardo|"
-                   r"dunga|dungi|rahi|mujhe|kaise|kitna|kab|kahan|bhai|kuch|wala|wali|mein|jaldi|bhi|toh|yaar|chalo|baje|kal|parso|"
+                   r"dunga|dungi|rahi|mujhe|kaise|kitna|kab|kahan|bhai|kuch|wala|wali|mein|jaldi|bhi|toh|yaar|chalo|baje|kal|parso|wale|waal[aie]|dena|dedo|raha|"
                    r"kiya|kiye|tha|thi|mera|meri|mere|tera|teri|tere|uska|uski|uske|unka|unki|unke|apna|apni|apne|"
                    r"bhej|bhejo|bhejna|bhejdo|krdo|krna|hua|hui|hoon|lekin|aur|chahiye|samjha|paise|dekho)\b", re.I)
 DEVANAGARI = re.compile(r"[\u0900-\u097F]")
@@ -213,9 +218,37 @@ MEMORY_TOOLS = [
 ]
 
 
+def long(text):
+    """A plan, a list, a full explanation. It goes out as one message in proper sentences; anything shorter is a chat, where a blank line starts
+    another text and everything is lowercase. Addresses don't count: they sit behind a few words."""
+    words = re.sub(r"https?://\S+", "", text)
+    return len(words) > LONG or words.count("\n\n") > 3
+
+
+def notes(text):
+    """A long text that was never written out: a stack of short lines (a marathon plan came as 26 of them), bullets, or names in lowercase."""
+    lines = [s for s in re.sub(r"https?://\S+", "", text).split("\n") if s.strip()]
+    return (sum(len(s.split()) for s in lines) / len(lines) < 9 or any(re.match(r"\s*[-*•#]+\s", s) for s in lines)
+            or bool(re.search(r"\b(?:january|february|april|june|july|august|september|october|november|december|\w+(?:nes|rs|ur|on|es|ri|un)day)\b", text)))
+
+
+def written_out(text):
+    """Capitals at sentence starts and a full stop at the end, which sarvam-105b leaves out of a long answer more often than not."""
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)  # Telegram would show the asterisks
+    text = re.sub(r"(^|\n\s*|(?<!\be\.g)(?<!\bi\.e)(?<!\brs)(?<!\bvs)[.?!] )(\W?)([a-z])(?!\S*(?:://|\.[a-z]))", lambda m: m[1] + m[2] + m[3].upper(), text)
+    text = re.sub(r"(?<![\w'./@-])i(?=['’][a-z]|\s)", "I", text)
+    return text + "." if re.search(r"[a-z\d]$", text) and not re.search(r"\S*(?:://|\w\.[a-z])\S*$", text) else text
+
+
 def clean(text):
     """Things a friend's text never has: stray markup from a tool call, a full stop at the end."""
     text = re.sub(r"</?[a-z_]+(?: [^<>]*)?>", "", text).strip()
+    # The prompt's one example of a link said "open in whatsapp", and sarvam-105b put those words on a marathon's website. They can still be copied
+    # from further up the chat, so on any other address the site's own name goes there
+    text = re.sub(r"\[[^\]\n]*whats\s?app[^\]\n]*\]\((https?://(?:www\.)?([^\s/)?#]+)[^\s)]*)\)",
+                  lambda m: m[0] if re.search(r"(?:^|\.)(?:wa\.me|whatsapp\.com)$", m[2], re.I) else f"[{m[2]}]({m[1]})", text, flags=re.I)
+    if long(text):
+        return written_out(text)
     text = re.sub(r"(?<!\.)\.$", "", text)
     text = re.sub(r"(?<![\w'])I(?=['’][a-z]|\s)", "i", text)  # "I can't" in an all-lowercase text reads like a slip
     return re.sub(r"(?:^|(?<=\n\n)|(?<=[.?!] ))[A-Z](?![a-z']+ [A-Z])(?=[a-z' ])", lambda m: m[0].lower(), text)  # lowercase sentence starts;
@@ -509,7 +542,8 @@ class Turn:
         self.changed, self.new_promise, self.research = set(), set(), []
         self.files, self.unread, self.files_out = [], [], []  # files: photos and documents sent with this request
         self.words = ""  # what was read off them
-        self.voice_ok = self.time_ok = False
+        self.voice_ok = self.time_ok = self.night_ok = self.notes_ok = False
+        self.looked = 0
         self.aloud = event.get("text", "").startswith("(voice note)")  # they spoke, so the reply is spoken too
         self.woken = event.get("job_id") if self.kind == "wake" else None
         self.started, self.warned, self.quiet_ok, self.roman_ok, self.repeat_ok = time.monotonic(), False, False, False, False
@@ -657,8 +691,13 @@ class Turn:
         return blocks
 
     def context(self):
-        tom, after = (local(self.now + timedelta(days=n)).split(",")[0] for n in (1, 2))
-        lines = [f"<now>{local(self.now)}</now>", f"<days>tomorrow (kal) is {tom}; day after tomorrow (parso) is {after}</days>", "<jobs>"]
+        today, tom, after = (local(self.now + timedelta(days=n)).split(",")[0] for n in range(3))
+        days = f"tomorrow (kal) is {tom}; day after tomorrow (parso) is {after}"
+        if self.kind == "message" and self.now.astimezone(TZ).hour < NIGHT_ENDS:
+            # "ping me in the morning, i'm meeting her at 2pm", sent at 2:36 am, was saved for a day later in 5 of 6 tries: after the meeting
+            days = (f"it's past midnight, and for someone still up the new day hasn't begun: \"the morning\", \"2pm\", \"tomorrow\" and \"kal\" all "
+                    f"mean today, {today}; \"day after tomorrow\" and \"parso\" mean {tom}. Say \"today\" or \"this morning\" when you say it back")
+        lines = [f"<now>{local(self.now)}</now>", f"<days>{days}</days>", "<jobs>"]
         for j in sorted(self.jobs.values(), key=lambda j: j["wake_at"]):
             lines.append(f'- {j["id"]}: "{j["what"]}" | asked {local(store.parse(j["created_at"]))} | tell by {local(store.parse(j["tell_by"]))}'
                          f' | next wake {local(store.parse(j["wake_at"]))} | told them: {"yes" if j["told"] else "no"}'
@@ -750,7 +789,8 @@ class Turn:
             lines.append(f"<research_result question={json.dumps(e['question'])}>\n{e['findings']}\n</research_result>\n"
                          + (f"This was a check for job {e['job_id']}. Text them only if there's something new and worth their time; "
                             "otherwise leave the text empty to stay quiet. Either way, save what you saw with schedule_job's note."
-                            if e.get("job_id") else "Text them what you found."))
+                            if e.get("job_id") else "Tell them what you found. If that's more than two or three lines, write it as a long answer: one message of short "
+                                 "paragraphs, in full sentences with capitals and full stops."))
         return "\n".join(lines)
 
     def standing(self, row):
@@ -798,8 +838,10 @@ class Turn:
             out = getattr(self, "t_" + block.name)(**block.input)
             self.results.append(str(out))
             return out
-        if block.name in tools.SLOW or time.monotonic() - self.started > LOOKUP_SECONDS:
-            raise RuntimeError("no more lookups in this turn. Answer with what you have, or call deep_research and tell them you're on it")
+        self.looked += 1
+        if block.name in tools.SLOW or self.looked > LOOKUPS or time.monotonic() - self.started > LOOKUP_SECONDS:
+            raise RuntimeError("no more lookups in this turn. What you found is what there is: answer with it now, its link included. If it really doesn't "
+                               "answer them, call deep_research and tell them you're on it")
         self.outgoing(block)
         out = lookup(block, self.seen + "\n".join(self.results))
         if block.name == "find_places" and isinstance(out, dict):
@@ -876,10 +918,19 @@ class Turn:
             raise ValueError("nothing saved yet: they wrote 'every'. If it should come again each time, call this again with repeats set. If it's really once, call it again as it was")
         named = {(int(h) % 12, int(m or 0)) for h, m in CLOCK.findall(self.event["text"])} if self.kind == "message" else set()
         set_for = min(fw, tb).astimezone(TZ)
-        if named and (set_for.hour % 12, set_for.minute) not in named and not self.time_ok:
-            self.time_ok = True  # asked once: "an hour before my 9pm train" is another time on purpose. sarvam-105b saved 9:30 for "9 baje"
+        # sarvam-105b saved 9:30 for "9 baje": a slip of minutes. Hours away is on purpose ("ping me in the morning, i'm meeting her at 2pm"),
+        # and asking about it there moved the reminder to 2 pm. The clock face goes round, so 11:50 and 12:00 are ten minutes apart
+        off = [abs(h * 60 + m - set_for.hour % 12 * 60 - set_for.minute) for h, m in named]
+        if off and 0 < min(min(d, 720 - d) for d in off) < 60 and not self.time_ok:
+            self.time_ok = True  # asked once: "15 min before my 9pm train" is another time on purpose
             raise ValueError(f"nothing saved yet: they named {' and '.join(m[0] for m in CLOCK.finditer(self.event['text']))}, and this is set for "
                              f"{set_for:%I:%M %p}. If that's the time they want to hear from you, call this again with it. If you moved it on purpose, call it again as it was")
+        here = self.now.astimezone(TZ)
+        if (self.kind == "message" and here.hour < NIGHT_ENDS and set_for.date() == (here + timedelta(days=1)).date() and not self.night_ok
+                and NIGHT_WORDS.search(self.event["text"])):
+            self.night_ok = True  # asked once: they may have named that date. A day early is a nuisance, a day late is a broken promise
+            raise ValueError(f"nothing saved yet: this is set for {set_for:%A}, but it's past midnight, so by \"tomorrow\", \"kal\" or \"morning\" they mean "
+                             f"today, {here:%A}. Call this again with today's date and say \"today\" to them. Only if they named {set_for:%A} or its date, call it again as it was")
         jid = "j_" + uuid.uuid4().hex[:6]
         self.jobs[jid] = {"id": jid, "uid": self.uid, "what": what, "status": "active", "tell_by": store.iso(tb),
                           "wake_at": store.iso(min(fw, tb)), "told": False, "texts_sent": 0,
@@ -1154,6 +1205,11 @@ class Turn:
             # out of tries, the turn fails, and call_news() or actions.plain() says what's true
             self.call_ok = self.event.get("outcome", "answered") == "answered" and not (self.kind == "acted" and self.not_placed(text))
             return [wrong + ("" if self.kind == "call_done" else " If it's about something else, send it as it is.")]
+        if long(text) and notes(text) and "message_link" not in self.ran and not self.notes_ok:  # a draft for someone else has its own shape
+            self.notes_ok = True
+            return ["That's long and reads like notes. Write it again as one message of two to five short paragraphs with a blank line between them, in "
+                    "full sentences with capitals and full stops: no stack of short lines, no headings, no bullets. The answer comes first. Keep the facts "
+                    "and links that matter and drop the rest."]
         waiting = self.cards or [r for r in self.showed if actions.state(r, self.now) == "open"]
         if waiting and self.kind != "acted" and (claim := DONE.search(text)) and not self.claim_ok:
             self.claim_ok = True  # asked once: "sent" may be about something else

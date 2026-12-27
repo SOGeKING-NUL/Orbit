@@ -73,6 +73,13 @@ def send(uid, text, choices=None):
 
 def post(uid, text):
     parts = [p.strip() for p in text.split("\n\n") if p.strip()] or [text]  # a blank line means a separate text, like people send
+    if agent.long(text):  # a plan is one message, unless Telegram's 4096 characters make it two
+        whole, parts = parts, []
+        for p in whole:
+            if parts and len(parts[-1]) + len(p) < 3900:
+                parts[-1] += "\n\n" + p
+            else:
+                parts.append(p)
     # ponytail: if a later part fails, the clock's retry sends the earlier parts again; track sent parts if that ever shows up
     return str([say(int(uid), p) for p in parts][-1]["message_id"])
 

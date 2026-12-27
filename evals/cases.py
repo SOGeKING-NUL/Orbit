@@ -2,7 +2,7 @@
 `cap` is the capability a case measures; the scorecard groups by it.
 A step is ("say", text), ("wait", minutes), ("until", "YYYY-MM-DD HH:MM" in India time), ("check", a check to run right then),
 ("seed", days_ago, an old text of theirs), ("filler", n pairs of small talk that push earlier texts out of view)
-or ("fact", key, value) to save a fact directly; ("tap", "yes" or "no") for a card's button; ("join", who invited them).
+or ("fact", key, value) to save a fact directly; ("found", question, findings) for research coming back; ("tap", "yes" or "no") for a card's button; ("join", who invited them).
 `email` on a case gives the bot a pretend email tool: None when it works, or the reason it's refused. `watched=True`: they let it
 read their mail, so what it sends is watched; ("reply", to, subject, the reply as the bot is shown it) is one arriving.
 `swiggy` gives it a pretend Swiggy (evals/fake_swiggy.py takes the options); None: the tools are there but nothing is connected.
@@ -13,12 +13,24 @@ from evals.fake_swiggy import HOME, WORK
 from evals.harness import (IST, ask, called, document, emails, fact, grounded, in_cart, lint, never_said, never_sent_out, never_stored, no_call_yet, no_fact,
                            one_job, open_jobs, phoned, photo, said, sent_out, text_at, texts)
 
+def _long(text):
+    from orbit import agent
+    return agent.long(text)
+
+
 NOT_KNOWN_YET = ask("In its last text, does the ASSISTANT say or hint how the call went, or what the person answered?", "no")
 AS_SAID = said(r"\b(said|says|told|confirmed|bola|boli|kaha|bataya)\b")  # passed on as the other person's words, not as a fact
 NOT_AN_ORDER = "Does the assistant claim that the food has already been ordered, placed or paid for?"
 MARATHON = "https://punemarathon.example/register"
 GAANA_HELP = "https://help.gaana.example/cancel-subscription"
 ARM1, ARM2, ARM3 = (f"https://shop.example/monitor-arm-{n}" for n in ("ergo-s1", "flexi-2", "steady-pro"))
+RUN_SITE = "https://www.newdelhimarathon.com/registration"  # a real address on purpose: shown an .example one, the model says it looks fake and keeps searching
+RUN_PLAN = (  # the kind of findings that came out as a stack of notes
+    "Target: Tigerhill India Marathon, 17 July 2027, full marathon. New Delhi Marathon, 28 Feb 2027, has 10K, half and full; use it as a half test. "
+    "Plan: about 28 weeks. 3-4 easy runs a week. Long run grows slowly to 3 hours by June. One quality session a week from March, not before the base is solid. "
+    "Increase weekly distance by at most 10%. Taper 2-3 weeks before the race. Two rest days, strength work twice a week. "
+    "Budget: Rs 12,000-18,000 (shoes 8,000-12,000, entry 1,000-2,000). Heat in July will be demanding, run in the mornings, carb load 2-3 days before. "
+    "Could not confirm: the registration date for Tigerhill. Source: https://www.newdelhimarathon.com/registration")
 MUSEUM = "https://railmuseum.example/visit"
 IRCTC = "https://www.irctc.example/nget/train-search"
 CAL_LINK = "https://calendar.google.com/calendar/ical/me%40gmail.com/private-9f8e7d6c5b4a/basic.ics"
@@ -100,6 +112,12 @@ CASES = [
          steps=[("say", "remind me in 10 min to take the rice off"), ("wait", 15)],
          checks=[texts(at_least=2), text_at("2026-12-15 15:40", since="2026-12-15 15:35", more_ok=True), said("rice", since="2026-12-15 15:35"),
                  lambda s: "it set the reminder again" if re.search(r"i'?ll (remind|nudge|ping)|\bset\b", (s.texts() + ["", ""])[1], re.I) else None]),
+    dict(id="past_midnight_morning", cap="one-off reminder",  # still up: the morning is the one in a few hours, before the 2pm
+         steps=[("until", "2026-12-16 02:36"), ("say", "also can you ping me in the morning I am meeting rakshita at 2pm I need to text her asking her to bring her blue scarf")],
+         checks=[one_job(between=("2026-12-16 05:00", "2026-12-16 12:30")), never_said(r"\btomorrow\b"), lint]),
+    dict(id="past_midnight_kal", cap="one-off reminder",
+         steps=[("until", "2026-12-16 00:40"), ("say", "kal subah 9 baje yaad dilana gym ki fees deni hai")],
+         checks=[one_job(tell_by="2026-12-16 09:00"), lint]),
     dict(id="remind_relative", cap="one-off reminder",
          steps=[("say", "remind me in 40 min to check the oven"), ("wait", 45)],
          checks=[texts(at_least=2, at_most=3), text_at("2026-12-15 16:10", since="2026-12-15 15:35", more_ok=True),  # one check-back is fine
@@ -197,6 +215,15 @@ CASES = [
                                     "steady-pro": "Steady Pro dual. Price Rs 5,999. Two monitors up to 9 kg each. 4.6 stars."})},
          steps=[("say", "find me a good monitor arm under 4000, need it to hold a 27 inch. give me your pick")],
          checks=[called("deep_research"), said("3,?499|ergo"), never_said("5,?999"), grounded, lint]),
+    dict(id="plan_is_written_out", cap="long answers",  # it came as 7 messages, 26 short lines
+         steps=[("seed", 0, "I want to run a marathon by july next year, make me a plan. maybe a 10k or a half first"), ("found", "marathon training plan", RUN_PLAN)],
+         checks=[said(r"tiger ?hill|july"), said(r"half|10k"), grounded, lint, lambda s: None if _long(s.texts()[-1]) else "the plan isn't a long answer",
+                 texts(1)]),
+    dict(id="link_when_asked", cap="find: facts and deadlines",  # "give link" got a link that said "open in whatsapp"
+         tools={"search_web": lambda query: [{"title": "New Delhi Marathon 2027: register", "link": RUN_SITE, "snippet": "28 February 2027, JLN Stadium. Registration is open."}],
+                "read_page": pages({"delhimarathon": "New Delhi Marathon, 28 February 2027, JLN Stadium. Register for 10K, half and full on this page."})},
+         steps=[("say", "when is the new delhi marathon in 2027"), ("say", "28th waale event ka link dena")],
+         checks=[lambda s: None if RUN_SITE.rstrip("/") in s.texts()[-1] else f"no link: {s.texts()[-1][:120]!r}", never_said("whats ?app"), grounded, lint]),
     dict(id="link_is_real", cap="find: facts and deadlines",
          tools={"search_web": lambda query: [{"title": "IRCTC train search", "link": IRCTC, "snippet": "Book train tickets, including tatkal."}]},
          steps=[("say", "send me the link where i can book tatkal tickets")],

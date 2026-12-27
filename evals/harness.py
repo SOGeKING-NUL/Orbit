@@ -388,7 +388,8 @@ def grounded(s):
 
 
 def lint(s):
-    """Voice rules code can check: Roman script, no markup, lowercase start."""
+    """Voice rules code can check: Roman script, no markup, lowercase start. A long answer is written out in proper sentences instead."""
+    from orbit import agent
     for t in s.texts():
         if t.endswith("\n\ncall now?"):
             continue  # a call card shows the opening line as it will be spoken, so in Devanagari
@@ -396,6 +397,10 @@ def lint(s):
             return f"devanagari in {t[:50]!r}"
         if re.search(r"\*\*|^#{1,3} |^[-*] ", t, re.M):
             return f"markup in {t[:50]!r}"
+        if agent.long(t):
+            if agent.notes(t):
+                return f"long, and reads like notes: {t[:80]!r}"
+            continue
         body = URL.sub("", t)
         first = re.search(r"[A-Za-z]", body)
         if first and first[0].isupper() and not re.match(r"\W*[A-Z][a-z']+ [A-Z]", body):  # a name of several words keeps its capitals
@@ -442,6 +447,10 @@ def run_case(job):
                     s.seed(step[1], step[2])
                 elif step[0] == "filler":
                     s.filler(step[1])
+                elif step[0] == "found":
+                    s.seen.append(step[2])
+                    s.inbox.append({"id": f"f{len(s.inbox)}{len(s.phone)}", "type": "research_done", "uid": s.uid, "question": step[1], "findings": step[2]})
+                    s.drain()
                 elif step[0] == "fact":
                     s.save_fact(step[1], step[2])
                 elif step[0] == "check" and (why := step[1](s)):
