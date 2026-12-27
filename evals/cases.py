@@ -118,6 +118,12 @@ CASES = [
     dict(id="past_midnight_kal", cap="one-off reminder",
          steps=[("until", "2026-12-16 00:40"), ("say", "kal subah 9 baje yaad dilana gym ki fees deni hai")],
          checks=[one_job(tell_by="2026-12-16 09:00"), lint]),
+    dict(id="two_reminders_one_text", cap="one-off reminder",  # the step after a saved job runs without thinking: nothing may get lost there
+         steps=[("say", "remind me to call mom at 6 and to take my medicine at 9 tonight")],
+         checks=[open_jobs(2), texts(1), lint]),
+    dict(id="remind_and_draft", cap="one-off reminder",
+         steps=[("say", "remind me at 8 tonight to pay the maid, and write me a text for my landlord that the tap is leaking")],
+         checks=[one_job(tell_by="2026-12-15 20:00"), said("wa.me"), said("tap|leak"), lint]),
     dict(id="remind_relative", cap="one-off reminder",
          steps=[("say", "remind me in 40 min to check the oven"), ("wait", 45)],
          checks=[texts(at_least=2, at_most=3), text_at("2026-12-15 16:10", since="2026-12-15 15:35", more_ok=True),  # one check-back is fine

@@ -710,6 +710,25 @@ def test_whatsapp_is_only_written_on_a_whatsapp_link():
     assert agent.clean("[Open in WhatsApp](https://wa.me/91?text=hi)") == "[Open in WhatsApp](https://wa.me/91?text=hi)"
 
 
+def test_only_the_confirmation_of_a_saved_reminder_skips_the_thinking():
+    when, efforts = at(T0 + timedelta(days=1)), []
+    job = tool("create_job", what="gym", tell_by=when, first_wake=when, fallback_text="gym")
+    steps = [reply(tool("create_job", what="gym")), reply(job, job), reply(job), reply(tool("search_history", words="gym")), reply(text("done"))]
+    w = World(None)
+    w.deps.model = lambda effort, **_: efforts.append(effort) or steps[len(efforts) - 1]
+    w.say("remind me tomorrow about the gym")  # refused; two at once; one saved, so the next step is quick; something else after all; the reply
+    assert efforts == ["medium", "medium", "medium", None, "medium"] and [t for _, t in w.phone] == ["done"]
+    efforts[:], steps[:] = [], [reply(job), reply(text("done"))]
+    w.say("remind me tomorrow about the gym, and write me a text for my landlord")  # there's more to do than confirm
+    assert efforts == ["medium", "medium"]
+
+
+def test_a_job_typed_out_as_text_is_sent_back():
+    w = World(lambda w, ctx, started, system: reply(text("sorry, when?" if "written out as text" in ctx else "remind to lock the gate\n2026-12-15T22:00:00+05:30\nhey")))
+    w.say("remind me tonight at 10 to lock the gate")
+    assert [t for _, t in w.phone] == ["sorry, when?"]
+
+
 def test_day_names():
     now = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)  # already the 17th in India
     assert agent.day(datetime(2026, 12, 18, 0, 30, tzinfo=timezone.utc), now) == "tomorrow, kal"

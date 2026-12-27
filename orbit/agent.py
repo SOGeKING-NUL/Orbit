@@ -75,6 +75,9 @@ REPEATS = re.compile(r"\b(?:every|each|daily|weekly|monthly|roz|rozana|har)\b", 
 LONG = 400  # characters. A text longer than this is a plan or an explanation, not chat
 NIGHT_WORDS = re.compile(r"\b(?:tomorrow|tmrw?|kal|morning|subah|afternoon|dopahar|evening|shaam)\b|कल|सुबह|दोपहर|शाम", re.I)
 NIGHT_ENDS = 5  # am. Until then "tomorrow" is the day they'll wake up to
+# A second request next to a reminder ("..., and write me a text for my landlord"). A wrong hit only means the slower, thinking step
+MORE = re.compile(r"\?|(?:\b(?:and|also|then|plus|aur|or|(?:need|want|have) to)\b|[,.;\n]).{0,25}?\b(?:writ|draft|text|messag|msg|mail|tell|ask|call|find|look|search|check|give|make|send|"
+                  r"link|book|order|sav|not|add|remind|likh|bhej|dhund|dhoond|bata|yaad)|\bat \d.*\b(?:and|aur)\b.*\bat \d", re.I | re.S)
 FILE_CHARS = 30_000  # of a photo or document, what the model gets to read
 LOOKUPS = 4  # in a chat turn. Turns that went well took three at most; asked for a link, sarvam-105b searched eight times over and never answered
 LOOKUP_SECONDS = 45  # in a chat turn; anything slower belongs in the research lane
@@ -572,18 +575,21 @@ class Turn:
         model = within_cap(CHAT_MODEL if self.kind == "message" else WAKE_MODEL, self.now)
         messages, extra = self.messages(), 0
         offered = tools.QUICK + JOB_TOOLS + MEMORY_TOOLS + PREPARE_TOOLS + FILE_TOOLS + actions.SCHEMAS
-        # sarvam-105b now and then types a tool call into its text instead of making it
-        self.code = re.compile(r"</?(?:function|parameter|tool_call)\b|\b(?:" + "|".join(t["name"] for t in offered if "_" in t["name"]) + r")\b")
+        # sarvam-105b now and then types a tool call into its text instead of making it, sometimes only its values: "remind me to send the
+        # report 2026-12-21T10:00:00+05:30" went out with nothing saved
+        self.code = re.compile(r"</?(?:function|parameter|tool_call)\b|\b(?:" + "|".join(t["name"] for t in offered if "_" in t["name"]) + r")\b|\b20\d\d-\d\d-\d\dT\d\d:\d\d")
         # woken by a job, sarvam-105b took "remind me in 10 min" further up the chat for a new request in 5 of 12 tries: it set the reminder
         # again and told them so, instead of reminding them. A follow-up is schedule_job on the job that woke it
         offered = [] if self.kind in RELAYED else [t for t in offered if self.kind != "wake" or t["name"] != "create_job"]
+        effort = "medium"
         for _ in range(MAX_CALLS):
             extra += bool(self.cards)
             if time.monotonic() - self.started > MAX_SECONDS or extra > 3:  # a card is an answer: a few steps to tidy up, then it goes out
                 break
             if self.aloud:  # settled, so it's off the list: sarvam-105b called it eight times in a row and never wrote the reply
                 offered = [t for t in offered if t["name"] != "reply_aloud"]
-            resp = self.call(model, prompts.CHAT, offered, messages, "medium", 4000)
+            resp = self.call(model, prompts.CHAT, offered, messages, effort, 4000)
+            effort = "medium"
             if resp.stop_reason == "refusal" and model != CHEAP_MODEL:  # a safety filter misfired ("how much have you cost me?"):
                 model = CHEAP_MODEL  # the same request again on the small model, whose filters differ, instead of "something broke"
                 continue
@@ -599,6 +605,11 @@ class Turn:
                 messages.append({"role": "user", "content": did})
                 if self.asking:  # code asks them; the model gets no chance to try another way
                     return self.commit(self.question())
+                if self.kind == "message" and [b.name for b in uses] == ["create_job"] and not did[0].get("is_error") and not self.earlier \
+                        and not self.files and not MORE.search(self.event["text"]):
+                    # Saved, and only the confirmation is left. The wait is the model's thinking, and it needs none for that: 0.3 s instead of
+                    # 1.4. Having it write the confirmation into the create_job call took longer than two calls: it thought about both at once
+                    effort = None
                 # A due reminder: sarvam-105b often writes it ("check the oven now") next to the call that ends the job, and afterwards only
                 # "done, i'll check back later". The first one is the reminder, so it goes out and the turn is over
                 beside = clean("".join(b.text for b in resp.content if b.type == "text"))
