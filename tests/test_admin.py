@@ -1,4 +1,5 @@
 """The AWS line on /admin: this bot's own cost once AWS can tell it apart, and until then a figure that says it's the whole account's."""
+import base64
 import json
 from datetime import timedelta
 
@@ -78,3 +79,28 @@ def test_a_figure_kept_by_the_old_version_is_asked_for_again(ce):
                                  "data": json.dumps({"total": 9.0, "services": {"Lambda": 9.0}, "at": "x"})})
     ce.groups = [("project$", "AWS Lambda", 1.0)]
     assert web.aws_cost(T0)["whole"] and len(ce.asked) == 1
+
+
+def test_admin_sign_in_form_and_cookie(monkeypatch):
+    monkeypatch.setenv("ADMIN_KEY", "s3c ret+&\n")  # a stray newline in the stored password mustn't lock the owner out
+    for name in ("monid_balance", "queues", "aws_cost"):
+        monkeypatch.setattr(web, name, lambda *a: "none")
+    sent = lambda raw: web.route({"rawPath": "/admin", "body": base64.b64encode(raw).decode(), "isBase64Encoded": True,  # how Lambda passes a form on
+                                  "requestContext": {"http": {"method": "POST"}}})
+    seen = lambda *cookies: web.route({"rawPath": "/admin", "cookies": list(cookies)})["statusCode"]
+    for bad in (b"key=wrong", b"key=", b"", b"key=%FF", b"\xff\xfe"):
+        no = sent(bad)
+        assert no["statusCode"] == 401 and "cookies" not in no and "wrong" not in no["body"]
+    ok = sent(b"key=s3c+ret%2B%26")
+    assert ok["statusCode"] == 303 and ok["headers"]["Location"] == "/admin" and "s3c" not in str(ok)
+    cookie, *flags = ok["cookies"][0].split("; ")
+    assert {"HttpOnly", "Secure", "SameSite=Strict", "Path=/admin"} <= set(flags)
+    assert seen("other=1", cookie) == 200
+    until, sig = cookie.removeprefix("admin=").split(".")
+    for bad in ("admin=", "admin=made-up", f"admin={int(until) + 1}.{sig}", f"admin={'9' * 5000}.{sig}", f"admin={until}", f"x{cookie}"):
+        assert seen(bad) == 401
+    assert seen(web.ticket("s3c ret+&", 1)) == 401  # signed, but its 30 days are over
+    monkeypatch.setenv("ADMIN_KEY", "new one")
+    assert seen(cookie) == 401                       # a new password ends every sign-in
+    monkeypatch.setenv("ADMIN_KEY", "")
+    assert sent(b"key=")["statusCode"] == 401 and seen(web.ticket("", int(until))) == 401  # no password set: nobody gets in

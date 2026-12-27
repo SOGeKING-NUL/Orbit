@@ -102,27 +102,40 @@ def pay(token):
 
 # ---- the owner's page: what everything costs, and whether anything is stuck ----
 
+SIGNED_IN = 30 * 86400  # seconds a sign-in lasts
+
+
+def ticket(key, until):
+    """The sign-in cookie. Its end time is signed too, so a copied cookie stops working then; a new password ends them all at once."""
+    return f"admin={until}.{hmac.new(key.encode(), f'orbit admin {until}'.encode(), 'sha256').hexdigest()}"
+
+
+def signed_in(cookies, key, now):
+    for c in cookies or []:
+        until = c.removeprefix("admin=").split(".")[0]
+        if hmac.compare_digest(c.encode(), ticket(key, until).encode()) and int(until) > now.timestamp():  # the signature first: until is whatever they sent
+            return True
+    return False
+
+
 def admin(event):
-    key = os.environ.get("ADMIN_KEY") or ""
+    key, now = (os.environ.get("ADMIN_KEY") or "").strip(), datetime.now(timezone.utc)
     # a form and a cookie: Lambda renames WWW-Authenticate, so a browser never shows its own password box here
-    ticket = hmac.new(key.encode(), b"orbit admin", "sha256").hexdigest()
     if key and (event.get("requestContext") or {}).get("http", {}).get("method") == "POST":
         body = event.get("body") or ""
-        body = base64.b64decode(body).decode() if event.get("isBase64Encoded") else body
+        body = base64.b64decode(body).decode(errors="replace") if event.get("isBase64Encoded") else body
         if hmac.compare_digest(parse_qs(body).get("key", [""])[0].strip().encode(), key.encode()):
             return {**reply(303, "", Location="/admin"),
-                    "cookies": [f"admin={ticket}; Path=/admin; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict"]}
+                    "cookies": [f"{ticket(key, int(now.timestamp()) + SIGNED_IN)}; Path=/admin; Max-Age={SIGNED_IN}; HttpOnly; Secure; SameSite=Strict"]}
     sent = (event.get("headers") or {}).get("authorization", "")
     try:
         password = base64.b64decode(sent.removeprefix("Basic ")).decode().split(":", 1)[1] if sent.startswith("Basic ") else ""
     except Exception:
         password = ""
-    signed_in = f"admin={ticket}" in (event.get("cookies") or []) or hmac.compare_digest(password.encode(), key.encode())
-    if not key or not signed_in:
+    if not key or not (signed_in(event.get("cookies"), key, now) or hmac.compare_digest(password.encode(), key.encode())):
         return reply(401, page("orbit admin", '<h1>orbit admin</h1><form method="post" action="/admin"><input type="password" name="key" '
                                'aria-label="password" placeholder="password" autocomplete="current-password" required autofocus '
                                'style="font:inherit;padding:9px 12px;width:min(100%,360px);box-sizing:border-box"> <button class="btn">sign in</button></form>'))
-    now = datetime.now(timezone.utc)
     refresh = "refresh=1" in (event.get("rawQueryString") or "")
     with ThreadPoolExecutor(4) as pool:
         aws_f, monid_f, q_f = (pool.submit(f) for f in (lambda: aws_cost(now, refresh), monid_balance, queues))
