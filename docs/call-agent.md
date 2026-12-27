@@ -179,7 +179,7 @@ Make the first real call to your own second phone. If it is refused with a 404, 
 
 ## Not settled by Sarvam's docs
 
-Read on 26 December 2026. Orbit has placed one real call since, the same day; what it settled is marked.
+Read on 26 December 2026. Orbit has placed two real calls since: one the same day that was answered, and one on 27 December that came back busy. What they settled is marked.
 
 - **Whether the per-call opening line is spoken word for word.** In Hindi it was, on that one call, going by Sarvam's transcript. English hasn't been tried. On an earlier test call from the dashboard Sarvam's own Hindi greeting was spoken in place of the pasted one, because its translation hadn't been regenerated. So after changing a greeting, regenerate its translation and commit again. Orbit compares the first line of every call with the card and says so when it was a different one.
 - **Whether Voicemail off means the voicemail box is not detected at all.** Then the agent hears the recorded greeting as if a person said it, and the instructions tell it to hang up. A call that voicemail picks up is charged.
@@ -187,7 +187,8 @@ Read on 26 December 2026. Orbit has placed one real call since, the same day; wh
 - **How the agent hangs up.** "End call" is a built-in tool that is always there, but not its exact name or how the model is told about it.
 - **How to turn recording off, and the shortest time recordings can be kept.** The dashboard gives an error naming the minimum.
 - **What script the other person's words arrive in.** Settled for Hindi: Devanagari, and English words are spelled in it too.
-- **What an unanswered, busy or voicemail call looks like**, and whether Sarvam redials by itself. The one real call was picked up at the first try. Its result was there less than a minute after it ended.
+- **What an unanswered or voicemail call looks like.** Not seen yet. An answered call's result was there less than a minute after it ended. A busy one showed up about two and a half minutes after it was placed, as `busy` with 0 seconds and no end time, and Orbit took it as not picked up.
+- **Whether Sarvam redials by itself.** Three minutes after the busy call it hadn't.
 
 ## What the rehearsal covers
 
@@ -197,7 +198,7 @@ One model plays the caller with the text above, another plays the person called,
 
 The last run of all 14 scenes, on the text as it now stands (26 December 2026), passed 11. The misses were the first two below, and one barber talk where it asked again for a time that was already taken; that scene then passed 6 times out of 6.
 
-The `short-yes` scene comes from the first real call. The agent then had a shorter script, and it checked the same answer twice and called the owner's assignment "आपका assignment". Rehearsed, that shorter script failed the scene 10 times out of 10 (questions and goodbyes; the "आपका" slip never came up in typing). The text above passed it 8 times out of 8. On the real agent in text chat it asked once, checked once, kept whose assignment it was, gave the right date, and changed to English when asked. No real call has been made with it yet.
+The `short-yes` scene comes from the first real call. The agent then had a shorter script, and it checked the same answer twice and called the owner's assignment "आपका assignment". Rehearsed, that shorter script failed the scene 10 times out of 10 (questions and goodbyes; the "आपका" slip never came up in typing). The text above passed it 8 times out of 8. On the real agent in text chat it asked once, checked once, kept whose assignment it was, gave the right date, and changed to English when asked. The one real call made with it so far, on 27 December, came back busy, so nobody has heard it on a phone yet.
 
 What it still gets wrong:
 
