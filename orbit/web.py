@@ -8,7 +8,7 @@ import re
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode
 
 import boto3
 
@@ -102,14 +102,25 @@ def pay(token):
 # ---- the owner's page: what everything costs, and whether anything is stuck ----
 
 def admin(event):
-    key = os.environ.get("ADMIN_KEY")
+    key = os.environ.get("ADMIN_KEY") or ""
+    # a form and a cookie: Lambda renames WWW-Authenticate, so a browser never shows its own password box here
+    ticket = hmac.new(key.encode(), b"orbit admin", "sha256").hexdigest()
+    if key and (event.get("requestContext") or {}).get("http", {}).get("method") == "POST":
+        body = event.get("body") or ""
+        body = base64.b64decode(body).decode() if event.get("isBase64Encoded") else body
+        if hmac.compare_digest(parse_qs(body).get("key", [""])[0].strip().encode(), key.encode()):
+            return {**reply(303, "", Location="/admin"),
+                    "cookies": [f"admin={ticket}; Path=/admin; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict"]}
     sent = (event.get("headers") or {}).get("authorization", "")
     try:
         password = base64.b64decode(sent.removeprefix("Basic ")).decode().split(":", 1)[1] if sent.startswith("Basic ") else ""
     except Exception:
         password = ""
-    if not key or not hmac.compare_digest(password.encode(), key.encode()):
-        return {"statusCode": 401, "headers": {"WWW-Authenticate": 'Basic realm="orbit admin"'}, "body": "sign in"}
+    signed_in = f"admin={ticket}" in (event.get("cookies") or []) or hmac.compare_digest(password.encode(), key.encode())
+    if not key or not signed_in:
+        return reply(401, page("orbit admin", '<h1>orbit admin</h1><form method="post" action="/admin"><input type="password" name="key" '
+                               'aria-label="password" placeholder="password" autocomplete="current-password" required autofocus '
+                               'style="font:inherit;padding:9px 12px;width:min(100%,360px);box-sizing:border-box"> <button class="btn">sign in</button></form>'))
     now = datetime.now(timezone.utc)
     refresh = "refresh=1" in (event.get("rawQueryString") or "")
     with ThreadPoolExecutor(4) as pool:

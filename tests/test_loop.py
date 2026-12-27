@@ -1342,7 +1342,14 @@ def test_admin_page_needs_the_password(monkeypatch):
         monkeypatch.setattr(web, name, lambda: "none")
     monkeypatch.setattr(web, "aws_cost", lambda now, refresh=False: {"total": 0.5, "services": {"Lambda": 0.5}, "at": "now"})
     basic = lambda pw: {"headers": {"authorization": "Basic " + base64.b64encode(f"admin:{pw}".encode()).decode()}, "rawPath": "/admin"}
-    assert web.route({"rawPath": "/admin", "headers": {}})["statusCode"] == 401
+    asked = web.route({"rawPath": "/admin", "headers": {}})
+    assert asked["statusCode"] == 401 and 'type="password"' in asked["body"]
+    post = lambda pw: web.route({"rawPath": "/admin", "body": f"key={pw}", "requestContext": {"http": {"method": "POST"}}})
+    assert post("wrong")["statusCode"] == 401 and "cookies" not in post("wrong")
+    ok = post("s3cret")
+    assert ok["statusCode"] == 303
+    assert web.route({"rawPath": "/admin", "cookies": [ok["cookies"][0].split(";")[0]]})["statusCode"] == 200
+    assert web.route({"rawPath": "/admin", "cookies": ["admin=made-up"]})["statusCode"] == 401
     assert web.route(basic("wrong"))["statusCode"] == 401
     store.add_cost(datetime.now(timezone.utc), "sarvam-105b", 0.25, "me")
     page = web.route(basic("s3cret"))
