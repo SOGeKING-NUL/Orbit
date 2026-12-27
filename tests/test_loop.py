@@ -223,6 +223,16 @@ def test_a_reminder_written_next_to_the_closing_call_is_the_one_sent(beside, hea
     assert [t for _, t in w.phone][1:] == [heard]
 
 
+def test_planning_talk_is_no_reminder_before_the_deadline_either():
+    wake, deadline = T0 + timedelta(hours=2), T0 + timedelta(hours=9)
+    w = World(reminder_policy(deadline, first_wake=wake, on_wake=lambda w, ctx, started, jid: reply(
+        text("landlord ko bol do" if "your own planning" in ctx else "next check set for feb 18")) if started else
+        reply(tool("schedule_job", job_id=jid, wake_at=at(deadline)))))
+    w.say("remind me")
+    w.run_until(wake + timedelta(minutes=2))
+    assert [t for _, t in w.phone][1:] == ["landlord ko bol do"]
+
+
 def test_a_repeating_reminder_is_not_ended_by_the_bot(monkeypatch):
     seen, first, step = outputs(monkeypatch), T0 + timedelta(hours=2), []
     def policy(w, ctx, started, system):
@@ -574,6 +584,54 @@ def test_hindi_from_a_voice_note_counts_as_hinglish():
     w2 = World(lambda w, ctx, started, system: reply(text("will ping you to call abhi about the bata shoes")))
     w2.say("remind me to call abhi about the shoes from bata")         # names, not Hindi
     assert [s for _, s in w2.phone] == ["will ping you to call abhi about the bata shoes"]
+
+
+def test_a_voice_note_is_answered_with_one():
+    spoken, works = [], [True]
+    def world(policy):
+        w = World(policy)
+        w.deps.speak = lambda uid, t: works[0] and spoken.append(t) or (works[0] and "v1") or None
+        return w
+    w = world(lambda w, ctx, started, system: reply(text("sure" if "<voice>" in ctx else "ok")))
+    w.say("(voice note) what's up")
+    w.say("and typed")
+    assert spoken == ["sure"] and [t for _, t in w.phone] == ["ok"]                        # spoken once, and not sent a second time as text
+    works[0] = False
+    w.say("(voice note) again")
+    assert spoken == ["sure"] and w.phone[-1][1] == "sure" and not store.pending_outbox(w.now + timedelta(days=1))  # no voice: the words still arrive
+    works[0] = True
+    w, offered = world(lambda w, ctx, started, system: reply(text("here you go")) if started else reply(tool("reply_aloud"))), []
+    model = w.deps.model
+    w.deps.model = lambda **kw: offered.append("reply_aloud" in {t["name"] for t in kw["tools"]}) or model(**kw)
+    w.say("say it in a voice note")
+    assert spoken[-1] == "here you go" and not w.phone and offered == [True, False]         # offered until it's settled
+
+
+def test_a_voice_note_never_says_it_cant_be_one():
+    said, spoken = [], []
+    def policy(w, ctx, started, system):
+        said.append(ctx)
+        return reply(text("good luck" if "in your voice" in ctx else "i can't send voice notes, only text\n\ngood luck"))
+    w = World(policy)
+    w.deps.speak = lambda uid, t: spoken.append(t) or "v"
+    w.say("(voice note) \u0915\u0932 exam \u0939\u0948")
+    assert spoken == ["good luck"] and "They spoke Hindi" in said[0]
+    w.say("(voice note) exam tomorrow", eid="second")
+    assert "They spoke Hindi" not in said[-2]
+
+
+@pytest.mark.parametrize("said, hour, minute, questioned", [
+    ("remind me at 9 baje gym", 9, 30, True), ("(voice note) \u0915\u0932 9 \u092c\u091c\u0947 gym", 9, 0, False), ("remind me at 7:15am", 7, 15, False),
+    ("remind me in 40 min", 9, 30, False), ("train at 9pm, remind me at 8pm", 20, 0, False)])
+def test_a_reminder_is_set_for_the_time_they_named(monkeypatch, said, hour, minute, questioned):
+    seen = outputs(monkeypatch)
+    when = at((T0 + timedelta(days=1)).astimezone(IST).replace(hour=hour, minute=minute, second=0, microsecond=0))
+    def policy(w, ctx, started, system):
+        if any("saved j_" in o["content"] for o in seen):
+            return reply(text("ok"))
+        return reply(tool("create_job", what="gym", tell_by=when, first_wake=when, fallback_text="gym"))
+    World(policy).say(said)
+    assert [("nothing saved yet: they named" in o["content"]) for o in seen] == ([True, False] if questioned else [False])  # and what it insists on is kept
 
 
 def test_a_dash_is_not_an_answer():
@@ -1021,6 +1079,16 @@ def test_lambda_wiring(monkeypatch, caplog):
         ("POST", "/speech-to-text/job/v1"), ("POST", "/speech-to-text/job/v1/upload-files"), ("PUT", "/up?sas=1"),
         ("POST", "/speech-to-text/job/v1/j1/start"), ("GET", "/speech-to-text/job/v1/j1/status"), ("POST", "/speech-to-text/job/v1/download-files")]
     assert json.loads(sarvam_calls[0][2].data)["job_parameters"]["mode"] == "codemix" and sarvam_calls[2][2].data == b"OggS fake audio"
+    sent, out = [], []
+    monkeypatch.setattr(aws, "aloud", lambda t: ("कल 9 बजे", "hi-IN", None))
+    monkeypatch.setattr(aws, "say_it", lambda t, lang: b"OggS voice")
+    monkeypatch.setattr(aws.urllib.request, "urlopen", lambda req, timeout: sent.append(req) or __import__("io").BytesIO(b'{"result": {"message_id": 41}}'))
+    assert aws.speak("5", "kal 9 baje, [map](https://m.in/a)") == "41" and sent[0].full_url.endswith("/sendVoice")
+    assert b'name="voice"; filename="orbit.ogg"' in sent[0].data and b'kal 9 baje, <a href="https://m.in/a">map</a>' in sent[0].data
+    assert aws.speak("5", "x" * 901) is None and len(sent) == 1                             # too long for a caption: text
+    monkeypatch.setattr(aws, "say_it", lambda t, lang: 1 / 0)
+    assert aws.speak("5", "hi") is None
+    monkeypatch.setattr(aws.urllib.request, "urlopen", urlopen)
     monkeypatch.delenv("SARVAM_API_KEY")
     assert "couldn't make out" in aws.hear(ev)
 

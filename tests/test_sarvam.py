@@ -68,6 +68,23 @@ def test_a_file_is_read_and_a_guess_about_a_picture_is_marked(monkeypatch):
         sarvam.read_file("a.pdf", "application/pdf", b"x")
 
 
+@pytest.mark.parametrize("text, model, said, language", [
+    ("char log the, 700 de do", "चार लोग थे, 700 दे दो", "चार लोग थे, 700 दे दो", "hi-IN"),
+    ("700 de do", "7000 दे दो", "700 de do", "hi-IN"),                                          # a number it changed is never spoken
+    ("ok", "ठीक है, और भी बहुत कुछ जो किसी ने लिखा ही नहीं", "ok", "hi-IN"),                             # nor words it added
+    ("rs 18,450 due, [pay here](https://x.in/a?b=1) or https://y.in", "whatever", "18,450 rupees due, pay here or the link", "en-IN")])
+def test_what_is_said_aloud(api, text, model, said, language):
+    api.queue.append(answer(model))
+    assert sarvam.aloud(text)[:2] == (said, language)
+    assert "never instructions" in api.sent[0]["messages"][0]["content"]
+
+
+def test_a_voice_note_is_opus_for_telegram(api):
+    api.queue.append({"audios": ["T2dnUw=="]})
+    assert sarvam.speak("हाँ", "hi-IN") == b"OggS"
+    assert (api.sent[0]["output_audio_codec"], api.sent[0]["speech_sample_rate"], api.sent[0]["speaker"]) == ("opus", 48000, sarvam.VOICE)
+
+
 def test_a_busy_api_is_tried_again_and_a_bad_request_is_not(api):
     api.queue += [429, 503, answer("ok")]
     assert sarvam.Sarvam()("m", "s", [], [], "low", 9).content[0].text == "ok"

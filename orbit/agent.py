@@ -56,6 +56,7 @@ class Deps:
     fetch: Callable = lambda meta: None             # (file they sent) -> its bytes, or None
     read: Callable = lambda uid, meta, data: None   # -> the words on it, "" if there are none, or None if it couldn't be read
     send_file: Callable = lambda uid, meta: None    # send a kept file back to them
+    speak: Callable = lambda uid, text: None        # send the text as a voice note -> its message id, or None: then it goes as text
 
 
 class TurnFailed(Exception):
@@ -65,7 +66,10 @@ class TurnFailed(Exception):
 # About the bot's own planning, which is no reminder: "done, next check is feb 18th", "all set"
 PLANNING = re.compile(r"\b(?:next (?:check|reminder|one|nudge)|all set|set for|set it|(?:reminder|it)(?:'s| is)? set|scheduled|closing|check(?:ing)? back"
                       r"|i'?ll (?:check|remind|nudge|ping|text|let you)|dunga|dungi|set (?:hai|kar diya))\b", re.I)
+NO_VOICE = re.compile(r"\b(?:can['’]?t|cannot|unable to|don['’]?t|not able to) (?:send|do|make|record|speak)\b[^.\n]{0,25}\b(?:voice|audio|recording)"
+                      r"|\bonly (?:send )?text\b|\b(?:what|something) to (?:record|say)\b|\brecord (?:it|this) yourself\b", re.I)
 PLAIN = set("remind reminder check with them they their user this that before after every each month week weekly today tomorrow time still want about".split())
+CLOCK = re.compile(r"(?<![\d:.])(\d{1,2})(?:[:.](\d\d))?\s*(?:am\b|pm\b|a\.m|p\.m|baje\b|bje\b|o['’]?clock\b|बजे)", re.I)  # a time they named: "9 baje", "7:15am"
 REPEATS = re.compile(r"\b(?:every|each|daily|weekly|monthly|roz|rozana|har)\b", re.I)
 FILE_CHARS = 30_000  # of a photo or document, what the model gets to read
 LOOKUP_SECONDS = 45  # in a chat turn; anything slower belongs in the research lane
@@ -132,6 +136,9 @@ PREPARE_TOOLS = [
          "amount": {"type": "number", "description": "In rupees."},
          "note": {"type": "string", "description": "A few words the payee sees, like 'rent dec'."}},
          "required": ["to", "upi", "amount"]}},
+    {"name": "reply_aloud", "description": "Send your reply of this turn as a voice note, with its words under it. Only when they ask to hear it or want "
+                                           "a voice note. When they sent one themselves, your reply is a voice note already.",
+     "input_schema": {"type": "object", "properties": {}}},
     {"name": "read_calendar", "description": "What's on their calendar, read from the link they shared. Read only.",
      "input_schema": {"type": "object", "properties": {
          "start": {"type": "string", "description": "First day, YYYY-MM-DD. Default today."},
@@ -483,7 +490,8 @@ def fallback(deps, job, now, event_id):
 
 def deliver(deps, msg):
     try:
-        store.mark_sent(msg, deps.send(msg["uid"], msg["text"], msg.get("choices")))
+        spoken = msg.get("aloud") and deps.speak(msg["uid"], msg["text"])
+        store.mark_sent(msg, spoken or deps.send(msg["uid"], msg["text"], msg.get("choices")))
     except Exception:
         log.exception("delivery failed, the clock retries: %s", msg["sk"])
 
@@ -501,6 +509,8 @@ class Turn:
         self.changed, self.new_promise, self.research = set(), set(), []
         self.files, self.unread, self.files_out = [], [], []  # files: photos and documents sent with this request
         self.words = ""  # what was read off them
+        self.voice_ok = self.time_ok = False
+        self.aloud = event.get("text", "").startswith("(voice note)")  # they spoke, so the reply is spoken too
         self.woken = event.get("job_id") if self.kind == "wake" else None
         self.started, self.warned, self.quiet_ok, self.roman_ok, self.repeat_ok = time.monotonic(), False, False, False, False
         self.english_ok, self.upi_ok, self.theirs = False, False, ""  # theirs: their last few texts (English or Hinglish, UPI IDs they typed)
@@ -537,6 +547,8 @@ class Turn:
             extra += bool(self.cards)
             if time.monotonic() - self.started > MAX_SECONDS or extra > 3:  # a card is an answer: a few steps to tidy up, then it goes out
                 break
+            if self.aloud:  # settled, so it's off the list: sarvam-105b called it eight times in a row and never wrote the reply
+                offered = [t for t in offered if t["name"] != "reply_aloud"]
             resp = self.call(model, prompts.CHAT, offered, messages, "medium", 4000)
             if resp.stop_reason == "refusal" and model != CHEAP_MODEL:  # a safety filter misfired ("how much have you cost me?"):
                 model = CHEAP_MODEL  # the same request again on the small model, whose filters differ, instead of "something broke"
@@ -695,6 +707,10 @@ class Turn:
             lines.append("<files>" + (f"{read} file(s) from them are above, in <file>, as the words software read off them. It can misread a digit, and you "
                                       "don't see the picture itself. You have them in this turn only." if read else "")
                          + (f" Could not be read: {', '.join(self.unread)}. Say so and ask them to type the part that matters." if self.unread else "") + "</files>")
+        if self.aloud:
+            lines.append("<voice>They sent a voice note, so your reply goes back as one, with the words under it. Write it exactly as always, as something "
+                         "said rather than read, and don't mention that it's spoken." + (" They spoke Hindi, so answer in Hinglish, in Roman letters."
+                                                                                      if DEVANAGARI.search(e.get("text", "")) else "") + "</voice>")
         if self.kind == "message":
             said = self.earlier + [e["text"]]
             lines.append(f"They just texted (reply in English unless this text has Hindi words in it):\n{e['text']}" if len(said) == 1 else
@@ -858,6 +874,12 @@ class Turn:
         if self.kind == "message" and not repeats and not self.once_ok and REPEATS.search(self.event["text"]):
             self.once_ok = True  # asked once: "every" may be about something else
             raise ValueError("nothing saved yet: they wrote 'every'. If it should come again each time, call this again with repeats set. If it's really once, call it again as it was")
+        named = {(int(h) % 12, int(m or 0)) for h, m in CLOCK.findall(self.event["text"])} if self.kind == "message" else set()
+        set_for = min(fw, tb).astimezone(TZ)
+        if named and (set_for.hour % 12, set_for.minute) not in named and not self.time_ok:
+            self.time_ok = True  # asked once: "an hour before my 9pm train" is another time on purpose. sarvam-105b saved 9:30 for "9 baje"
+            raise ValueError(f"nothing saved yet: they named {' and '.join(m[0] for m in CLOCK.finditer(self.event['text']))}, and this is set for "
+                             f"{set_for:%I:%M %p}. If that's the time they want to hear from you, call this again with it. If you moved it on purpose, call it again as it was")
         jid = "j_" + uuid.uuid4().hex[:6]
         self.jobs[jid] = {"id": jid, "uid": self.uid, "what": what, "status": "active", "tell_by": store.iso(tb),
                           "wake_at": store.iso(min(fw, tb)), "told": False, "texts_sent": 0,
@@ -985,6 +1007,11 @@ class Turn:
         self.files_out.append(row["file"])
         return "it goes out right after your reply"
 
+    def t_reply_aloud(self):
+        self.aloud = True
+        return ("done: your next text is spoken in your own voice and sent to them as a voice note. So write only the words they should hear, said to "
+                "them: no introduction, and nothing about recording or voice notes")
+
     def t_message_link(self, to, text):
         saved = [m[0] for k, f in sorted(self.facts.items()) if to.lower().split()[-1] in k + " " + f["value"].lower()
                  for m in [guard.PHONE.search(f["value"])] if m]
@@ -1105,6 +1132,9 @@ class Turn:
         if re.search(r"[\u0900-\u097F]", text) and not self.roman_ok:
             self.roman_ok = True
             return ["That has Devanagari letters in it. Write the same message in Roman letters only."]
+        if self.aloud and not self.voice_ok and (wrong := NO_VOICE.search(text)):
+            self.voice_ok = True  # asked once: it may be about someone else's recording
+            return [f"\"{wrong[0]}\": this text is itself sent to them as a voice note, in your voice. Write only the words they should hear."]
         job = self.jobs.get(self.woken or self.event.get("job_id") or "")
         english = job.get("language") == "english" if job else not (HINDI.search(self.theirs) or DEVANAGARI.search(self.theirs))
         words = re.sub(r"\[[^\]]*\]\([^)]*\)|https?://\S+", "", text)  # link text and addresses aren't the reply's language
@@ -1155,7 +1185,7 @@ class Turn:
             elif j["tell_by"] != b["tell_by"]:
                 out.append(f"You can't move {jid}'s tell_by before telling them.")
         about = {w[:4] for w in re.findall(r"\w{4,}", j["what"].lower()) if w not in PLAIN}
-        if self.due() and text and self.objected < 2 and PLANNING.search(text) and not about & {w[:4] for w in re.findall(r"\w{4,}", text.lower())}:
+        if not b["told"] and text and self.objected < 2 and PLANNING.search(text) and not about & {w[:4] for w in re.findall(r"\w{4,}", text.lower())}:
             self.objected += 1
             out.append(f"That's about your own planning, and they'd never see the reminder. Write the reminder itself, about this: {json.dumps(j['what'], ensure_ascii=False)}")
         if text and text in self.said and not self.repeat_ok:
@@ -1235,7 +1265,7 @@ class Turn:
         text = guard.redact(text)[0]  # whatever it read off a photo, a secret never goes back out or into the history
         if self.kind == "call_done":
             text += other_opening(self.event)
-        msg = store.message_item(self.uid, "assistant", text, self.now, seq=1, job_id=self.woken) if text else None
+        msg = store.message_item(self.uid, "assistant", text, self.now, seq=1, job_id=self.woken, aloud=self.aloud) if text else None
         if msg and self.kind == "call_done":
             msg["call"] = guard.core("phone number", self.event["phone"])  # later turns know this call's outcome was told
         out = [msg] if msg else []

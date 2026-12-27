@@ -188,7 +188,7 @@ def open_calls():
 
 # ---- messages ---------------------------------------------------------------
 
-def message_item(uid, role, text, now, seq=0, job_id=None, file=None, card=None):
+def message_item(uid, role, text, now, seq=0, job_id=None, file=None, card=None, aloud=False):
     at = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     item = {"pk": f"U#{uid}", "sk": f"MSG#{at}#{seq}{uuid.uuid4().hex[:6]}", "kind": "msg",
             "uid": uid, "role": role, "text": text, "at": iso(now)}
@@ -196,6 +196,8 @@ def message_item(uid, role, text, now, seq=0, job_id=None, file=None, card=None)
         item["job_id"] = job_id
     if file:  # where the channel keeps a photo or document they sent, so a later turn can still open it
         item["file"] = file
+    if aloud:  # goes out as a voice note, with the words under it
+        item["aloud"] = True
     if card:  # an action waiting for their yes: the chat app shows the two choices its own way
         item.update(card=card["token"], choices=[[card["button"], f"yes:{card['token']}"], ["leave it", f"no:{card['token']}"]])
     if role == "assistant":  # outbox until a channel returns a message id

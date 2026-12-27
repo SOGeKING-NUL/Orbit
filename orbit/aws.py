@@ -17,7 +17,8 @@ import boto3
 from datetime import datetime, timezone
 
 from . import agent, calls, clock, gmail, store, web
-from .sarvam import Sarvam, form, read_file
+from .sarvam import Sarvam, aloud, form, read_file
+from .sarvam import speak as say_it
 
 logging.getLogger().setLevel(logging.INFO)
 log = logging.getLogger("orbit")
@@ -302,6 +303,36 @@ def read(uid, meta, data):
     return words
 
 
+CAPTION = 900  # Telegram takes 1024 characters under a voice note; a longer reply stays text, and would be a minute of talk
+
+
+def speak(uid, text):
+    """The reply as a voice note with its words under it. None when that didn't work, for any reason: it goes out as text then."""
+    if len(text) > CAPTION:
+        return None
+    try:
+        words, language, resp = aloud(text)
+        audio = say_it(words, language)
+        if not uid.lstrip("-").isdigit():  # test users, as in send()
+            log.info("voice note to %s: %d bytes, %s: %s", uid, len(audio), language, words)
+            sent = "log-" + uuid.uuid4().hex
+        else:
+            body, kind = form({"chat_id": uid, "caption": linked(text), "parse_mode": "HTML"}, "orbit.ogg", "audio/ogg", audio, field="voice")
+            req = urllib.request.Request(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendVoice", data=body, headers={"Content-Type": kind})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                sent = str(json.load(resp)["result"]["message_id"])
+    except Exception:
+        log.exception("couldn't send a voice note, so it goes as text")
+        return None
+    try:
+        now = datetime.now(timezone.utc)
+        store.add_cost(now, "sarvam", len(words) * SARVAM_USD_PER_CHAR, uid)
+        agent.record_spend(now, "sarvam-105b", resp, uid)
+    except Exception:
+        log.exception("couldn't log a voice note's cost")
+    return sent
+
+
 def send_file(uid, meta):
     if not uid.lstrip("-").isdigit():
         return log.info("file to %s: %s", uid, meta.get("name"))
@@ -309,11 +340,12 @@ def send_file(uid, meta):
     tg("send" + kind.capitalize(), chat_id=int(uid), **{kind: meta["id"]})
 
 
-DEPS = agent.Deps(model=Sarvam(), send=send, enqueue=enqueue, fetch=fetch, read=read, send_file=send_file)
+DEPS = agent.Deps(model=Sarvam(), send=send, enqueue=enqueue, fetch=fetch, read=read, send_file=send_file, speak=speak)
 
 
 SARVAM = "https://api.sarvam.ai/speech-to-text"
 SARVAM_USD_PER_MIN = 0.006  # ponytail: list price (about 30 rupees an hour); check dashboard.sarvam.ai if the bill disagrees
+SARVAM_USD_PER_CHAR = 2 / 1000 / 83  # 2 rupees for 1,000 characters spoken by bulbul:v4-flash
 SARVAM_USD_PER_PAGE = 0.006  # half a rupee a page of a photo or document
 STT = {"model": "saaras:v4", "mode": "codemix", "language_code": "unknown"}  # codemix: Hindi in Devanagari, English in Latin
 
@@ -378,7 +410,7 @@ def worker(event, _ctx):  # SQS, batch size 1, for both queues
             ev["more"] = store.table().get_item(Key={"pk": "INBOX", "sk": ev["uid"]}).get("Item", {}).get("n", 0) > ev["n"]
             if not ev["more"]:
                 try:
-                    tg("sendChatAction", chat_id=int(ev["uid"]), action="typing")
+                    tg("sendChatAction", chat_id=int(ev["uid"]), action="record_voice" if ev.get("voice") else "typing")
                 except Exception:
                     pass
         agent.handle(DEPS, ev)

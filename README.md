@@ -6,7 +6,7 @@ A personal assistant on Telegram that will also make phone calls for you. "Check
 
 - [x] Every model call on Sarvam (`sarvam-105b`), in place of Claude: `orbit/sarvam.py`
 - [x] Photos, PDFs and Word files read by Sarvam Document AI: `read_file` in `orbit/sarvam.py` (tried in the evals, not yet with a photo sent on Telegram)
-- [ ] Spoken replies with Sarvam text-to-speech
+- [x] Spoken replies with Sarvam text-to-speech (Bulbul v4 Flash): a voice note is answered with one
 - [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first (`orbit/calls.py`): two real calls answered and understood (26 and 27 December 2026) and one that came back busy, all run by hand; the live bot has the feature, but no call has been started from Telegram yet
 - [x] Voice notes transcribed by Sarvam speech-to-text
 
@@ -39,6 +39,15 @@ A personal agent: text it anything, it makes sure it happens.
     AWS_PROFILE=personal uv run python -m evals.harness
 
 Runs the cases in `evals/cases.py` through the real model, with simulated time, a mocked database and canned tool answers, and prints a pass rate per capability. `--model conversations` tries Sarvam's lighter model instead: on the same 16 cases, one run each, it passed 9 and `sarvam-105b` passed 13. `--only id,id` runs chosen cases and `--trials 3` repeats each one. Transcripts go to `evals/out/`.
+
+## Voice notes, both ways
+
+A voice note is transcribed by Saaras, and the reply goes back as a voice note with its words written under it. Asking for one in a text works too ("send me a voice note ..."). `aloud` and `speak` in `orbit/sarvam.py` make it, `speak` in `orbit/aws.py` sends it.
+
+- Hindi words are put into Devanagari by `sarvam-105b` before they're spoken. From Roman letters Bulbul said "char log the" with an English "log the", and "us din to" was heard back as "USDIN2". If a number changed on the way, the original is spoken instead.
+- If anything fails, or the reply is over 900 characters, it goes out as text. A card that needs a yes is always text.
+- It costs about 2 rupees for 1,000 characters. The voice is `shubh_enhi_companion`; set `VOICE` to any other Bulbul v4 Flash voice.
+- Checked by having Saaras transcribe the audio back, on 16 lines. That shows the words survive, not how it sounds.
 
 ## Photos and documents
 
