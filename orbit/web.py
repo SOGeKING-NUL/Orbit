@@ -14,6 +14,7 @@ import boto3
 
 from . import agent, monid, store
 
+TAG = "orbit-sarvam"  # everything in infra/main.tf is tagged project=<this>
 CSS = """body{font:16px/1.45 system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#1d2433;background:#fafaf7}
 h1{font-size:22px}h2{font-size:17px;margin-top:28px}table{border-collapse:collapse;width:100%}td,th{padding:6px 8px;border-bottom:1px solid #e4e4de;text-align:left}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}.bar{background:#3b6fd8;height:10px;border-radius:3px}.muted{color:#6b7280;font-size:14px}
@@ -145,7 +146,8 @@ def render(now, rows, aws, wallet, stuck):
     for r in rows:
         by_day.setdefault(r["day"], {}).setdefault(r["service"], 0)
         by_day[r["day"]][r["service"]] += r["usd"]
-    aws_total = aws.get("total", 0) if isinstance(aws, dict) else 0
+    ours = isinstance(aws, dict) and not aws.get("whole")  # or it's the whole account's, or unknown: then it's no part of the total
+    aws_total = aws.get("total", 0) if ours else 0
     total = sum(v[0] for v in by_service.values()) + aws_total
     spent = store.spend_month(now)
     model = agent.within_cap(agent.CHAT_MODEL, now)
@@ -155,15 +157,20 @@ def render(now, rows, aws, wallet, stuck):
     top = max([sum(d.values()) for d in by_day.values()] + [1e-9])
 
     out = [f"<h1>orbit · {now:%B %Y}</h1>",
-           f'<div class="card"><div class="muted">this month so far, all services</div><div class="big">{usd(total)}</div>'
+           f'<div class="card"><div class="muted">this month so far, {"all services" if ours else "without AWS"}</div><div class="big">{usd(total)}</div>'
            f'<div class="muted">model cap {usd(spent)} of {usd(agent.MONTHLY_USD_CAP)} · replies now on {e(model)} · {jobs} jobs waiting · '
            f'{"<span class=warn>" + e(stuck) + "</span>" if stuck != "none" else "nothing stuck in the queues"}</div></div>',
            "<h2>By service, this month</h2><table><tr><th>service</th><th class=n>calls</th><th class=n>cost</th></tr>"]
     out += [f"<tr><td>{e(s)}</td><td class=n>{c}</td><td class=n>{usd(u)}</td></tr>" for s, (u, c) in sorted(by_service.items(), key=lambda kv: -kv[1][0])]
-    out.append(f"<tr><td>AWS (Lambda, DynamoDB, SQS…)</td><td class=n>–</td><td class=n>{usd(aws_total) if isinstance(aws, dict) else e(str(aws))}</td></tr></table>")
-    if isinstance(aws, dict) and aws.get("services"):
-        out.append('<p class="muted">AWS by service: ' + " · ".join(f"{e(k)} {usd(v)}" for k, v in aws["services"].items())
-                   + f' (as of {e(aws.get("at", "?"))}, <a href="?refresh=1">refresh</a>: each refresh is a $0.01 Cost Explorer call)</p>')
+    out.append(f"<tr><td>AWS{' (Lambda, DynamoDB, SQS…)' if ours else ', the whole account: not only this bot, so not in the total' if isinstance(aws, dict) else ''}</td>"
+               f"<td class=n>–</td><td class=n>{usd(aws['total']) if isinstance(aws, dict) else e(str(aws))}</td></tr></table>")
+    if isinstance(aws, dict):
+        about = (f"Only what AWS counts under the tag project={TAG}, of {usd(aws.get('account', 0))} for the whole account. Days before the tag was "
+                 "switched on are missing, unless AWS was asked to backfill them." if ours else
+                 "AWS hasn't reported this bot's own share for this month yet. That starts up to 24 hours after the tag “project” is switched on "
+                 "under Cost allocation tags in AWS Billing.")
+        out.append(f'<p class="muted">{about} By service: ' + (" · ".join(f"{e(k)} {usd(v)}" for k, v in aws.get("services", {}).items()) or "nothing yet")
+                   + f' (as of {e(aws.get("at", "?"))}, <a href="?refresh=1">refresh</a>: a $0.01 Cost Explorer call, at most one an hour)</p>')
     out.append("<h2>Balances at the providers</h2><table>")
     out.append(f"<tr><td>Monid wallet (lookups)</td><td>{e(wallet)}</td></tr>"
                "<tr><td>Sarvam (model, voice notes)</td><td class=muted>no balance API: see indus.sarvam.ai</td></tr></table>")
@@ -181,20 +188,28 @@ def render(now, rows, aws, wallet, stuck):
 
 
 def aws_cost(now, refresh=False):
-    """Month to date from Cost Explorer, kept for 12 hours: every call to it costs $0.01."""
+    """Month to date from Cost Explorer: this bot's own cost, or the whole account's ("whole") while AWS has nothing under this bot's tag:
+    the tag "project" isn't active for billing, or has no data yet, which look the same here.
+    Kept for 12 hours, and for one even on a refresh (a reload repeats it): every call costs $0.01."""
     cached = store.table().get_item(Key={"pk": "CONFIG", "sk": "aws_cost"}).get("Item")
-    if cached and not refresh and cached.get("month") == now.strftime("%Y-%m") and now.timestamp() - float(cached["ts"]) < 12 * 3600:
-        return json.loads(cached["data"])
+    if cached and cached.get("month") == now.strftime("%Y-%m") and now.timestamp() - float(cached["ts"]) < (1 if refresh else 12) * 3600:
+        data = json.loads(cached["data"])
+        if "whole" in data:  # without it, an older version kept it, which didn't know whose cost it was
+            return data
     try:
         r = boto3.client("ce", region_name="us-east-1").get_cost_and_usage(
             TimePeriod={"Start": now.strftime("%Y-%m-01"), "End": (now + timedelta(days=1)).strftime("%Y-%m-%d")},
-            Granularity="MONTHLY", Metrics=["UnblendedCost"], GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}])
+            Granularity="MONTHLY", Metrics=["UnblendedCost"], GroupBy=[{"Type": "TAG", "Key": "project"}, {"Type": "DIMENSION", "Key": "SERVICE"}])
     except Exception as ex:
         return f"unavailable ({type(ex).__name__})"
-    services = {g["Keys"][0].replace("Amazon ", "").replace("AWS ", ""): float(g["Metrics"]["UnblendedCost"]["Amount"])
-                for p in r["ResultsByTime"] for g in p["Groups"]}
-    services = {k: v for k, v in sorted(services.items(), key=lambda kv: -kv[1]) if v >= 0.0001}
-    data = {"total": sum(services.values()), "services": services, "at": f"{now:%d %b %H:%M} UTC"}
+    rows = [(*g["Keys"], float(g["Metrics"]["UnblendedCost"]["Amount"])) for p in r["ResultsByTime"] for g in p["Groups"]]
+    whole, services = not any(tag == f"project${TAG}" for tag, _, _ in rows), {}
+    for tag, name, cost in rows:
+        if cost >= 0.0001 and (whole or tag == f"project${TAG}"):
+            name = name.replace("Amazon ", "").replace("AWS ", "")
+            services[name] = services.get(name, 0) + cost
+    data = {"whole": whole, "total": sum(services.values()), "account": sum(cost for _, _, cost in rows if cost >= 0.0001),
+            "services": dict(sorted(services.items(), key=lambda kv: -kv[1])), "at": f"{now:%d %b %H:%M} UTC"}
     store.table().put_item(Item={"pk": "CONFIG", "sk": "aws_cost", "month": now.strftime("%Y-%m"), "ts": str(now.timestamp()), "data": json.dumps(data)})
     return data
 

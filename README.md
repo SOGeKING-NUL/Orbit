@@ -80,6 +80,24 @@ Then, once, point Telegram's `setWebhook` at the `webhook_url` output, with `tel
 
 Terraform's state is in that S3 bucket (private, versioned, encrypted, with a lock file), so any machine with the `personal` AWS profile can deploy.
 
+### Alerts
+
+Four CloudWatch alarms, sent by email, and again when it's fine:
+
+- `orbit-sarvam-clock-stopped`: the clock hasn't run for at least 5 minutes, so no reminder goes out.
+- `orbit-sarvam-clock-crashing` and `orbit-sarvam-chat-crashing`: that Lambda crashed or timed out 3 times (clock) or twice (chat) in 30 minutes.
+- `orbit-sarvam-failing`: 3 replies or reminders failed in 30 minutes, because the model didn't answer or Telegram didn't take the message. The code catches those, so they aren't Lambda errors.
+
+The address is in the parameter store, so it's never in this repo and a deploy from any machine finds it. Without it `terraform plan` stops with an error. Set it once, before the first deploy, then click the link in the email AWS sends:
+
+    aws ssm put-parameter --profile personal --region ap-south-1 --name /orbit-sarvam/alert_email --type String --value <address>
+
+To try it:
+
+    aws cloudwatch set-alarm-state --profile personal --region ap-south-1 --alarm-name orbit-sarvam-clock-stopped --state-value ALARM --state-reason test
+
+This stays within AWS's free allowance (10 alarms, 10 custom metrics and 1,000 emails a month for the whole account); beyond it, an alarm is $0.10 a month.
+
 ## People
 
 Only the owner and people they invite can text the bot. The owner texts it these; code answers them, not the model:
@@ -100,7 +118,9 @@ Add an `Action(card, key, run)` to `RUN` in `orbit/actions.py` and its tool desc
 
     aws ssm get-parameter --name /orbit-sarvam/admin_key --with-decryption --query Parameter.Value --output text --profile personal
 
-The webhook url is `terraform output webhook_url`. AWS figures come from Cost Explorer and are kept for 12 hours (each refresh costs $0.01).
+The webhook url is `terraform output webhook_url`. AWS figures come from Cost Explorer and are kept for 12 hours (each refresh costs $0.01, and there is at most one an hour).
+
+AWS can only tell this bot's cost from the rest of the account once the tag `project` is active for billing. Until AWS has something under it, the page shows the whole account's figure, says so, and leaves it out of the total. To switch it on: AWS Billing and Cost Management → Cost allocation tags → select `project` → Activate. It takes up to 24 hours to show, and counts from that day. **Backfill tags** on the same page adds earlier months, but only for the time the resources already had the tag.
 
 ## Chat locally (uses the deployed table)
 

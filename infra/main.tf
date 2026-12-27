@@ -24,11 +24,10 @@ provider "aws" {
 }
 
 # Not "orbit": that is the original bot, running in the same account.
-locals { name = "orbit-sarvam" }
+locals { name = "orbit-sarvam" } # also TAG in orbit/web.py
 
 variable "region" { default = "ap-south-1" }
 variable "profile" { default = "personal" }
-variable "heartbeat_url" { default = "" } # healthchecks.io ping URL
 
 data "aws_caller_identity" "me" {}
 
@@ -123,7 +122,6 @@ locals {
     RESEARCH_QUEUE = aws_sqs_queue.research.url
     CHAT_DLQ       = aws_sqs_queue.chat_dlq.url
     RESEARCH_DLQ   = aws_sqs_queue.research_dlq.url
-    HEARTBEAT_URL  = var.heartbeat_url
   }
   fns = {
     chat     = { handler = "orbit.aws.worker", timeout = 600 }
@@ -221,4 +219,80 @@ resource "aws_scheduler_schedule" "clock" {
     role_arn = aws_iam_role.scheduler.arn
     retry_policy { maximum_retry_attempts = 0 } # the next tick is a minute away
   }
+}
+
+# ---- alerts ------------------------------------------------------------------
+# Emailed to the address in the parameter store: the repo is public, and a deploy from any machine finds it there.
+# Without it terraform stops with an error, so a deploy can't quietly drop the alerts.
+
+data "aws_ssm_parameter" "alert_email" { name = "/${local.name}/alert_email" }
+
+resource "aws_sns_topic" "alerts" { name = "${local.name}-alerts" }
+
+resource "aws_sns_topic_subscription" "email" {
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email" # AWS sends a link to click first; nothing arrives before that
+  endpoint  = data.aws_ssm_parameter.alert_email.value
+}
+
+resource "aws_cloudwatch_metric_alarm" "clock_stopped" {
+  alarm_name          = "${local.name}-clock-stopped"
+  alarm_description   = "The clock hasn't run for 5 minutes or more, so no reminder goes out. Look at the schedule ${local.name}-clock and the Lambda ${local.name}-clock."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Invocations"
+  dimensions          = { FunctionName = aws_lambda_function.fn["clock"].function_name }
+  statistic           = "Sum"
+  period              = 60
+  evaluation_periods  = 5
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  treat_missing_data  = "breaching" # a function that isn't started sends no number at all, not a 0
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+# Crashes and timeouts. The clock is tried again every minute. A chat message is tried again after 11 minutes, so 2 can be one message failing twice.
+resource "aws_cloudwatch_metric_alarm" "crashing" {
+  for_each            = { clock = 3, chat = 2 }
+  alarm_name          = "${local.name}-${each.key}-crashing"
+  alarm_description   = "The Lambda ${local.name}-${each.key} crashed or ran out of time ${each.value} times or more in 30 minutes. Its log group says why."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  dimensions          = { FunctionName = aws_lambda_function.fn[each.key].function_name }
+  statistic           = "Sum"
+  period              = 1800
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = each.value
+  treat_missing_data  = "notBreaching" # nobody texting is fine
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+# The code catches a failed model call and a failed send, so neither counts as a Lambda error. It logs them (orbit/agent.py: handle, deliver).
+resource "aws_cloudwatch_log_metric_filter" "failed" {
+  for_each       = toset(["clock", "chat"])
+  name           = "${local.name}-failed"
+  log_group_name = aws_cloudwatch_log_group.fn[each.key].name
+  pattern        = "?\"turn failed:\" ?\"delivery failed,\""
+  metric_transformation {
+    namespace = local.name
+    name      = "Failed"
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "failing" {
+  alarm_name          = "${local.name}-failing"
+  alarm_description   = "3 or more replies or reminders failed in 30 minutes: the model didn't answer or Telegram didn't take the message. Search the clock's and the chat's logs for \"failed\"."
+  namespace           = local.name
+  metric_name         = "Failed"
+  statistic           = "Sum"
+  period              = 1800
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 3
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
 }
