@@ -5,6 +5,7 @@ messages not yet delivered (gsi_pk OUTBOX), sent emails watched for a reply
 (gsi_pk WATCH, sorted by the next look) and phone calls not over yet (gsi_pk CALL),
 so the clock never scans.
 """
+import hashlib
 import json
 import os
 import secrets
@@ -312,15 +313,41 @@ def records(uid, name):
     return [r for r in rows if not r.get("gone")]
 
 
-def file_item(uid, meta, description, now):
-    """A file they asked to keep. ponytail: it stays on the chat app's servers under its id; copy to S3 before leaving that app."""
-    at = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-    return {"pk": f"U#{uid}", "sk": f"FILE#{at}#{uuid.uuid4().hex[:5]}", "kind": "file", "uid": uid, "id": uuid.uuid4().hex[:5],
-            "file": meta, "description": description, "day": now.strftime("%Y-%m-%d")}
+# ---- files they shared ----------------------------------------------------------
+# The row says what a file is. The file itself and the words read off it are in our own storage under file_keys(), never in this table:
+# its backups would hold deleted words for another 35 days.
+
+FILE_DAYS = 90  # and then it's gone, unless kept. The storage's own rule for tmp/ (infra/main.tf) says the same
 
 
-def files(uid):
-    return _query(KeyConditionExpression=Key("pk").eq(f"U#{uid}") & Key("sk").begins_with("FILE#"))
+def file_id(uid, meta):
+    """From the chat app's id on the event, so a retry, or a later turn that reads the same photo again, stores nothing twice."""
+    return "f_" + hashlib.sha256(f"{uid}#{meta['id']}".encode()).hexdigest()[:8]
+
+
+def file_item(uid, meta, description, day, now):
+    """`file` is what the chat app needs to send it back, in case our own copy never got stored."""
+    ident = file_id(uid, meta)
+    return {"pk": f"U#{uid}", "sk": f"FILE#{ident}", "kind": "file", "uid": uid, "id": ident, "at": iso(now), "day": day, "description": description,
+            "file": {k: meta.get(k, "") for k in ("id", "name", "kind", "mime")}, "kept": False, "ttl": int(now.timestamp()) + FILE_DAYS * 86400}
+
+
+def file_keys(row, kept=None):
+    """Where the file and its words are stored: (the file, the words)."""
+    key = f"{'keep' if (row['kept'] if kept is None else kept) else 'tmp'}/{row['uid']}/{row['id']}"
+    return key, key + ".txt"
+
+
+def files(uid, now):
+    """Newest first. Rows from before we had our own storage have no `kept`: they were saved on request, and only the chat app has those files."""
+    rows = [{"kept": True, "at": r["day"], **r} for r in _query(KeyConditionExpression=Key("pk").eq(f"U#{uid}") & Key("sk").begins_with("FILE#"), ConsistentRead=True)
+            if not r.get("gone")]
+    return sorted((r for r in rows if r["kept"] or r["ttl"] > now.timestamp()), key=lambda r: r["at"], reverse=True)
+
+
+def gone_file(row, now):
+    """What's left of a deleted one: nothing about it, for a day. Blanked, because the Lambdas may not delete a person's rows."""
+    return {**{k: row[k] for k in ("pk", "sk", "kind", "uid", "id")}, "gone": True, "ttl": int(now.timestamp()) + 86400}
 
 
 def search(uid, words, limit=15):

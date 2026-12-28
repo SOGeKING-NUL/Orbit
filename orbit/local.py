@@ -16,9 +16,10 @@ UID = "owner"
 
 def main():
     logging.basicConfig(level=logging.WARNING)
-    chat, lab = queue.Queue(), queue.Queue()
+    chat, lab, files = queue.Queue(), queue.Queue(), {}  # files: gone with this window. The live bot's bucket is only for its own Lambda
     deps = agent.Deps(model=Sarvam(), send=lambda uid, t, choices=None: print(f"\n  bot> {t}{' (yes or no)' if choices else ''}\nyou> ", end="") or uuid.uuid4().hex,
-                      enqueue=lambda ev: (lab if ev["type"] == "research" else chat).put(ev))
+                      enqueue=lambda ev: (lab if ev["type"] == "research" else chat).put(ev),
+                      put=files.__setitem__, get=files.get, drop=lambda key: files.pop(key, None))
 
     def worker(q):
         while True:
