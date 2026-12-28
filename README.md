@@ -115,7 +115,7 @@ This stays within AWS's free allowance (10 alarms, 10 custom metrics and 1,000 e
 Only the owner and people they invite can text the bot. The owner texts it these; code answers them, not the model:
 
 - `/invite aman` gives a link to send to aman. It lets one person in and works for 7 days. Asking again for the same name cancels the old link.
-- `/people` lists who is in and whose link is still unused, and `/remove aman` takes someone out and closes their reminders. What the bot knows about them stays in the table.
+- `/people` lists who is in and whose link is still unused, and `/remove aman` takes someone out and closes their reminders. What the bot knows about them stays in the table, and files they asked to keep stay in the bucket under `keep/<uid>/`: when someone wants everything deleted, clear both.
 - `/test` shows a harmless card with buttons, to try the approval step.
 
 Everyone has their own city, facts, lists, reminders and history. The monthly model cap is shared by everyone.

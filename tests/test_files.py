@@ -22,7 +22,7 @@ def test_a_secret_on_a_photo_is_noticed():
                         ("punjab national bank pin 482100", "pin"), ("आपका पिन 4821 है", "pin"),
                         ("आपका ओटीपी 482913 है। किसी से साझा न करें", "one-time code"), ("482913 आपका OTP है", "one-time code"),
                         ("482913 aapka sbi otp hai", "one-time code"), ("Your OTP\n482913", "one-time code"), ("otp.. 482913", "one-time code"), ("atm pin.. 4821", "pin"), ("सत्यापन कोड: ४८२९१३", "one-time code"),
-                        ("OTP for your payment of Rs 2,840.00 at Amazon is 482913", "one-time code"), ("482913 is your SBI OTP", "one-time code"), ("Use 482913 as your OTP", "one-time code"),
+                        ("OTP for your payment of Rs 2,840.00 at Amazon is 482913", "one-time code"), ("OTP for txn of INR 2840 on card 1234 is 482913", "one-time code"), ("482913 is your SBI OTP", "one-time code"), ("Use 482913 as your OTP", "one-time code"),
                         ("Password:\nhunter2", "password")]:
         clean, found = guard.redact(words)
         assert found == [kind] and not any(d in clean for d in ("1111 1111", "4821", "482913", "४८२९१३", "hunter2")), (words, clean, found)

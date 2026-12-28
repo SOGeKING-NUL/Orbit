@@ -11,8 +11,8 @@ OTP = r"(?:\botp\b|\bone[- ]time (?:password|code|pin)\b|\b(?:verification|login
 CODE = r"(?<!\d)(?!1800|1860)\d{4,8}(?!\d)"  # not the start of a toll-free number: "never share your OTP" stands next to those
 SECRETS = [  # stripped on arrival, before the model, the history or a log sees them
     ("cvv", re.compile(r"\b(?:cvv|cvc)\b\W{0,5}\d{3,4}\b", re.I)),
-    ("one-time code", re.compile(rf"{OTP}(?:[^\w\n]{{0,5}}|[^\d\n.!?।]{{0,25}})(?:\n\W{{0,5}})?{CODE}"
-                                 rf"|{OTP}[^\n]{{0,120}}?(?:\bis|\bhai|है):? ?{CODE}"  # "OTP for your payment of Rs 2,840.00 is 482913"
+    ("one-time code", re.compile(rf"{OTP}[^\n]{{0,120}}?(?:\bis|\bhai|है):? ?{CODE}"  # first, for "OTP for your payment of Rs 2840 is 482913"
+                                 rf"|{OTP}(?:[^\w\n]{{0,5}}|[^\d\n.!?।]{{0,25}})(?:\n\W{{0,5}})?{CODE}"
                                  rf"|{CODE}[^\d\n.!?।]{{0,15}}(?:\b(?:is|hai|as|aa?pk[aie])\b|है|आपका|आपकी|आपके)[^\d\n.!?।]{{0,25}}{OTP}"
                                  rf"|{CODE}[^\d\n]{{0,15}}\bis (?:your|the) (?:otp|one[- ]time|verification)", re.I)),
     ("pin", re.compile(r"(?:\b(?:upi |atm |m)?pin\b(?! ?code)|पिन(?! ?कोड))(?: no\.?| number)?(?:[^\w\n]{0,5}|[^\d\n.!?।]{0,15})(?:\n\W{0,5})?(?<!\d)(?!1800|1860)\d{4,6}(?!\d)", re.I)),
