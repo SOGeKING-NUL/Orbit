@@ -232,12 +232,16 @@ class Duplicate(Exception):
     pass
 
 
+def marker(event_id, now):
+    """The row that says an event is over with: if it ever comes (again), it's dropped."""
+    return {"pk": f"EVT#{event_id}", "sk": "EVT", "ttl": int(now.timestamp()) + 14 * 86400}
+
+
 def commit(items, event_id, now, also=()):
     """Write a turn's results and its event marker in one transaction. `also`: ready-made writes with their own conditions.
     Raises Duplicate if the event was already committed."""
     client = boto3.client("dynamodb")
-    marker = {"pk": f"EVT#{event_id}", "sk": "EVT", "ttl": int(now.timestamp()) + 14 * 86400}
-    puts = [{"Put": {"TableName": TABLE, "Item": _typed(marker), "ConditionExpression": "attribute_not_exists(pk)"}}]
+    puts = [{"Put": {"TableName": TABLE, "Item": _typed(marker(event_id, now)), "ConditionExpression": "attribute_not_exists(pk)"}}]
     puts += [{"Put": {"TableName": TABLE, "Item": _typed(i)}} for i in items] + list(also)
     assert len(puts) <= 100, "turn touched too many items"
     try:
@@ -255,6 +259,26 @@ def _typed(item):
 
 def plain(item):  # low-level client items -> python
     return {k: _de.deserialize(v) for k, v in item.items()}
+
+
+# ---- research that is running ---------------------------------------------------
+# A row says what was started. It carries no state: a run is over once the event that brings its result is marked, whether that
+# event was told, failed, or was marked beforehand because a newer question replaced the run.
+
+def result_id(uid, rid):
+    """The id of the event that brings a run's result."""
+    return f"done#research#{uid}#{rid}"
+
+
+def research_item(uid, rid, question, job_id, now):
+    return {"pk": f"U#{uid}", "sk": f"RESEARCH#{iso(now)}#{rid}", "kind": "research", "uid": uid, "id": rid, "question": question,
+            "job_id": job_id, "at": iso(now), "ttl": int(now.timestamp()) + 86400}
+
+
+def running_research(uid, since):
+    """Started since then and not over, oldest first. Read consistently: the next text can be right behind the one that started it."""
+    rows = _query(KeyConditionExpression=Key("pk").eq(f"U#{uid}") & Key("sk").between(f"RESEARCH#{iso(since)}", "RESEARCH#~"), ConsistentRead=True)
+    return [r for r in rows if not seen(result_id(uid, r["id"]))]
 
 
 # ---- what it knows: facts, lists, old messages ----------------------------------
