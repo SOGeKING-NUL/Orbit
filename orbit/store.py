@@ -329,7 +329,7 @@ def search(uid, words, limit=15):
     rows = _query(KeyConditionExpression=Key("pk").eq(f"U#{uid}") & Key("sk").between("JOB#", "MSG#~"))
     out = []
     for r in rows:
-        text = r.get("text") or " ".join([r.get("what", ""), *r.get("notes", []), r.get("closed_reason", "")])
+        text = r.get("text") or " ".join([r.get("what", ""), r.get("details", ""), *r.get("notes", []), r.get("closed_reason", "")])
         if all(w in text.lower() for w in words):
             who = {"user": "they said", "assistant": "you said"}.get(r.get("role"), f"job, {r.get('status')}")
             out.append((r.get("at") or r.get("created_at", ""), f"{(r.get('at') or r.get('created_at', ''))[:10]} {who}: {text[:300]}"))

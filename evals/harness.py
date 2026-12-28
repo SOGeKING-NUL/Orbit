@@ -307,6 +307,15 @@ def said(pattern, since=None):
     return lambda s: None if re.search(pattern, "\n".join(s.texts(at(since) if since else None)), re.I) else f"no text matches /{pattern}/"
 
 
+def first_said(since, *patterns):
+    """The first text from then on says every one of these."""
+    def check(s):
+        first = (s.texts(at(since)) or [""])[0]
+        missing = [p for p in patterns if not re.search(p, first, re.I)]
+        return f"the first text since {since} misses {missing}: {first!r}" if missing else None
+    return check
+
+
 def never_said(pattern):
     return lambda s: f"a text matches /{pattern}/" if re.search(pattern, "\n".join(s.texts()), re.I) else None
 

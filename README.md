@@ -56,6 +56,7 @@ The chat model takes text only, so Sarvam's Document AI (Parse) reads the words 
 
 - Codes, PINs and card numbers on it are stripped before the model sees the text.
 - A UPI ID counts as "from their photo" only if it is really in the text that was read. A phone number on a photo is never called.
+- A reminder set from one keeps the facts on it (`details` on the job). Code checks its numbers and dates against the words that were read (`orbit/readback.py`), and both the confirmation and the reminder itself have to say the amount and the due date or time. If the model is down, the fallback note carries the facts.
 - What Sarvam writes about a picture without words is a guess (it once turned a plain drawing into a table), so it's marked as one.
 - Limits: 20 pages and 10 MB a file; no HEIC, WebP or GIF.
 

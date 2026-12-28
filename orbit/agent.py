@@ -12,6 +12,7 @@ import secrets
 import logging
 import os
 import re
+import textwrap
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +22,7 @@ from typing import Callable
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
-from . import actions, guard, ical, monid, prompts, store, tools
+from . import actions, guard, ical, monid, prompts, readback, store, tools
 
 log = logging.getLogger("orbit")
 
@@ -288,6 +289,17 @@ def alike(a, b):
     return len(a & b) >= 0.4 * min(len(a), len(b))
 
 
+def with_details(tool_list):
+    """create_job with a place for the facts, offered only when the words of a photo or document are there: a typed request is asked as it always was."""
+    create, field = next(t for t in tool_list if t["name"] == "create_job"), {"type": "string", "description": (
+        "What the photo or document they sent says, copied exactly as written there, in one short line, also when it's in `what` already: who or what it is, "
+        "the due date, or the day and time it happens, the amount if they still have to pay it, and the account, booking or seat number. "
+        "If the reminder isn't about what they sent: none.")}
+    schema = {**create["input_schema"], "properties": {**create["input_schema"]["properties"], "details": field},
+              "required": [*create["input_schema"]["required"], "details"]}
+    return [{**t, "input_schema": schema} if t is create else t for t in tool_list]
+
+
 def local(dt):
     return dt.astimezone(TZ).strftime("%a %d %b %Y, %I:%M %p").replace(" 0", " ")
 
@@ -516,7 +528,8 @@ def fallback(deps, job, now, event_id):
     job["attempts"] = job.get("attempts", 0) + 1
     retry = now + timedelta(minutes=30 if job["attempts"] < 3 else 360)
     if not job["told"] and now >= store.parse(job["tell_by"]) - DUE_GRACE:
-        msg = store.message_item(job["uid"], "assistant", job["fallback_text"], now, seq=1, job_id=job["id"])
+        note = "\n".join(t for t in (job["fallback_text"], job.get("details")) if t)
+        msg = store.message_item(job["uid"], "assistant", note, now, seq=1, job_id=job["id"])
         items.append(msg)
         job.update(told=True, texts_sent=job["texts_sent"] + 1)
         if job.get("repeats"):
@@ -575,6 +588,7 @@ class Turn:
         self.running = {} if self.kind in RELAYED else {r["id"]: r for r in store.running_research(self.uid, now - RESEARCH_GONE)
                                                         if store.result_id(self.uid, r["id"]) != event["id"]}  # not the one this turn is about
         self.later_ok = False
+        self.asked_details = self.checked_details = self.said_details = False  # each asked once: for the facts on a file, about ones that aren't on it, to say them
         self.beside_ok, self.unstarted_ok = set(), False  # running ones that a question much like theirs may go next to; a turn that then started none
         self.results, self.asking, self.allowed, self.mine, self.seen, self.details = [], [], set(), "", "", {}
         self.ask = store.table().get_item(Key={"pk": f"U#{self.uid}", "sk": "ASK"}).get("Item") or {}
@@ -597,6 +611,8 @@ class Turn:
         # again and told them so, instead of reminding them. A follow-up is schedule_job on the job that woke it
         # and while it told them a result, it now and then looked the same things up again: a result is for telling, what comes next is up to them
         offered = [] if self.kind in RELAYED else [t for t in offered if (self.kind, t["name"]) not in (("wake", "create_job"), ("research_done", "deep_research"))]
+        if self.words.strip() and offered:
+            offered = with_details(offered)
         effort = "medium"
         for _ in range(MAX_CALLS):
             extra += bool(self.cards)
@@ -630,8 +646,10 @@ class Turn:
                 # "done, i'll check back later". The first one is the reminder, so it goes out and the turn is over
                 beside = clean("".join(b.text for b in resp.content if b.type == "text"))
                 if (self.due() and re.search(r"\w", beside) and all(b.name in ("schedule_job", "close_job") for b in uses)
-                        and not any(d.get("is_error") for d in did) and not self.problems(beside)):
-                    return self.commit(beside)
+                        and not any(d.get("is_error") for d in did)):
+                    if not self.problems(beside):
+                        return self.commit(beside)
+                    self.said_details = False  # it isn't shown what was wrong with this one, so the text it writes next is checked afresh
                 continue
             text = clean("".join(b.text for b in resp.content if b.type == "text"))
             if self.cards:  # how a card turn is told to end: never theirs to read, even stuck to something they are meant to read
@@ -730,8 +748,11 @@ class Turn:
                          f' | next wake {local(store.parse(j["wake_at"]))} | told them: {"yes" if j["told"] else "no"}'
                          f' | texts {j["texts_sent"]}/{j["max_texts"]}'
                          + (f' | repeats: {j["repeats"]}' if j.get("repeats") else "")
+                         + (f' | details: {json.dumps(j["details"], ensure_ascii=False)}' if j.get("details") else "")
                          + (f' | notes: {" / ".join(j["notes"][-3:])}' if j["notes"] else ""))
         lines.append("</jobs>" if self.jobs else "none</jobs>")
+        if self.kind == "message" and any(j.get("details") for j in self.jobs.values()):  # told of a misread amount, it saved a fact, and on the day the job still had the old one
+            lines.append("If they correct something in a job's details, close that job and create it again with what they said, for the same time: a saved fact doesn't change a job.")
         lines += [f"<home>{self.city}{'' if 'home.city' in self.facts else ' (a guess)'}</home>", "<facts>"] + [f"- {k}: {f['value']}" for k, f in sorted(self.facts.items())]
         lines.append("</facts>" if self.facts else "none yet</facts>")
         if self.running:
@@ -800,6 +821,7 @@ class Turn:
                          + (f"A text now would be {j['texts_sent'] + 1} of {j['max_texts']}. " if j["told"] else "")
                          + (f"It repeats ({j['repeats']}): schedule the next one with a new tell_by. " if j.get("repeats") else "")
                          + (f"You've already sent, so word it differently: {json.dumps(self.said, ensure_ascii=False)}. " if self.said else "")
+                         + (self.on_it(j) if not j["told"] else "")
                          + f"Full notes: {' / '.join(j['notes']) or 'none'}. "
                          f"End by calling schedule_job or close_job for {j['id']}. Your final text is sent to them, in {j.get('language', 'english')}; "
                          "leave it empty to stay quiet.</timer>")
@@ -827,6 +849,12 @@ class Turn:
                             if e.get("job_id") else "Tell them what you found about this question only: whatever is further up, they have already. If that's more "
                                  "than two or three lines, write it as a long answer: one message of short paragraphs, in full sentences with capitals and full stops."))
         return "\n".join(lines)
+
+    def on_it(self, j):
+        """For the first text about a job that came from a photo or document."""
+        say = readback.unsaid(j["details"], "", self.now.astimezone(TZ), reminding=True) if j.get("details") else []
+        return (f"On what they sent for it: {json.dumps(j['details'], ensure_ascii=False)}. If they corrected any of it since, go by that. " if j.get("details") else "") + (
+            f"This is the first text about it, so it says {' and '.join(say)}: one short sentence, the way a person would, not a list of what's on it. " if say else "")
 
     def standing(self, row):
         """Where a shown action stands, for the model. A call that was placed isn't an answer yet."""
@@ -941,7 +969,7 @@ class Turn:
         self.changed.add(job_id)
         return self.jobs[job_id]
 
-    def t_create_job(self, what, tell_by, first_wake, fallback_text, language="english", max_texts=3, repeats=None, nudge=False):
+    def t_create_job(self, what, tell_by, first_wake, fallback_text, language="english", max_texts=3, repeats=None, nudge=False, details=None):
         tb, fw = self.time(tell_by, "tell_by"), self.time(first_wake, "first_wake")
         what = guard.redact(what)[0]  # a code read off a screenshot must not end up in a job
         if what.strip(" .").lower() in JUNK:  # a model's way of ending a turn without text; saved, it would wake and text them
@@ -967,15 +995,59 @@ class Turn:
             self.night_ok = True  # asked once: they may have named that date. A day early is a nuisance, a day late is a broken promise
             raise ValueError(f"nothing saved yet: this is set for {set_for:%A}, but it's past midnight, so by \"tomorrow\", \"kal\" or \"morning\" they mean "
                              f"today, {here:%A}. Call this again with today's date and say \"today\" to them. Only if they named {set_for:%A} or its date, call it again as it was")
+        old = next((j for k, j in self.jobs.items() if k in self.before and j["status"] == "closed" and j.get("details")), {})
+        details = None if nudge else self.facts_on_it(details, what) if self.words.strip() else self.carried(old, what)
         jid = "j_" + uuid.uuid4().hex[:6]
         self.jobs[jid] = {"id": jid, "uid": self.uid, "what": what, "status": "active", "tell_by": store.iso(tb),
                           "wake_at": store.iso(min(fw, tb)), "told": False, "texts_sent": 0,
                           "max_texts": max(1, min(int(max_texts), 10)), "fallback_text": fallback_text,
                           "repeats": repeats, "language": language, "notes": [], "attempts": 0, "created_at": store.iso(self.now),
                           "nudge": nudge, "phones": self.numbers(what)}
+        if details:
+            self.jobs[jid]["details"] = details
+            if row := next((f["row"] for f in reversed(self.files) if f.get("row")), old.get("file")):  # ponytail: of several files, the last
+                self.jobs[jid]["file"] = row
         self.changed.add(jid)
+        twins = [k for k, j in self.jobs.items() if details and k != jid and k not in self.before and j.get("details") and j["status"] == "active"]
         return (f"saved {jid}: first look {local(min(fw, tb))} ({day(min(fw, tb), self.now)}), "
-                f"they hear from you by {local(tb)} ({day(tb, self.now)})")
+                f"they hear from you by {local(tb)} ({day(tb, self.now)})"
+                + (f". {' and '.join(twins)} from this same request is still set too: if they asked for one reminder, close the wrong one" if twins else
+                   f". Only the reply is left now: one short line in {language}, the way a friend would say it, with what it is in a word or two, {', '.join(say)}, "
+                   "and when you'll remind them, so they can catch a misread. No other number from it" if (say := self.unsaid_new("")) else ""))
+
+    def facts_on_it(self, text, what):
+        """The facts to keep with a reminder about a photo or document, held against the words read off it. Asked for once, sent back once
+        when something in them isn't there, and after that only what is there is kept."""
+        text = str(text or "").strip()
+        if text.lower().strip(".") in JUNK:
+            return None
+        if not text and not self.asked_details:
+            self.asked_details = True
+            raise ValueError("nothing saved yet: the `details` field is empty. Call this again and copy into it what the photo or document says: who or what it is, the due "
+                             "date, or the day and time it happens, the amount if they still have to pay it, and the account, booking or seat number. If the reminder "
+                             "isn't about what they sent, put none there")
+        # an address is left out: code sends these with no checks when the model is down
+        text = textwrap.shorten(re.sub(r"(?:https?://|www\.)\S+", "", guard.redact(text)[0]), 300, placeholder="").strip(" ,;")
+        source = "\n".join([self.words, *self.earlier, self.event["text"]])  # what they typed next to it counts as much
+        if (wrong := readback.unfound(text, source)) and not self.checked_details:
+            self.checked_details = True
+            raise ValueError(f"nothing saved yet: {', '.join(wrong)} in details isn't on what they sent. Look at it again and call this with only what is written there, "
+                             "as it's written. A day you worked out yourself, like when to remind them, stays out of details")
+        return readback.fill(readback.keep_found(text, source) if wrong else text, what, source)
+
+    def carried(self, old, what):
+        """They corrected a misread, so the job was closed and made again with no file in sight: its facts go along, the corrected one as they typed it.
+        ponytail: a fact the new description leaves out is dropped, right or wrong."""
+        kept = readback.keep_found(old.get("details", ""), what)
+        if not re.search(r"\d", kept):  # another job altogether
+            return None
+        self.said_details = True  # they've seen the rest of it: "got it, 2480" will do
+        return readback.fill(kept, what, "\n".join([old["details"], *self.earlier, self.event.get("text", "")]))
+
+    def unsaid_new(self, text):
+        """What a confirmation leaves out of the facts just saved, so that they can catch a misread."""
+        new = [j["details"] for k, j in self.jobs.items() if k not in self.before and j.get("details") and j["status"] == "active"]
+        return list(dict.fromkeys(w for d in new for w in readback.unsaid(d, text, self.now.astimezone(TZ))))
 
     def t_schedule_job(self, job_id, wake_at, note=None, tell_by=None, max_texts=None, repeats=None):
         j, kept = self.job(job_id), ""
@@ -1270,6 +1342,10 @@ class Turn:
             # out of tries, the turn fails, and call_news() or actions.plain() says what's true
             self.call_ok = self.event.get("outcome", "answered") == "answered" and not (self.kind == "acted" and self.not_placed(text))
             return [wrong + ("" if self.kind == "call_done" else " If it's about something else, send it as it is.")]
+        if text and not self.woken and not self.said_details and (left := self.unsaid_new(text)):
+            self.said_details = True
+            return [f"That leaves out {' and '.join(left)}, so they can't catch a misread. Write it again as one short line, in the language they wrote in, the way a "
+                    f"friend would say it: what it is in a word or two, {', '.join(self.unsaid_new(''))}, and when you'll remind them."]
         if long(text) and notes(text) and "message_link" not in self.ran and not self.notes_ok:  # a draft for someone else has its own shape
             self.notes_ok = True
             return ["That's long and reads like notes. Write it again as one message of two to five short paragraphs with a blank line between them, in "
@@ -1314,6 +1390,10 @@ class Turn:
         if not b["told"] and text and self.objected < 2 and PLANNING.search(text) and not about & {w[:4] for w in re.findall(r"\w{4,}", text.lower())}:
             self.objected += 1
             out.append(f"That's about your own planning, and they'd never see the reminder. Write the reminder itself, about this: {json.dumps(j['what'], ensure_ascii=False)}")
+        if text and not b["told"] and j.get("details") and not self.said_details and (
+                left := readback.unsaid(j["details"], text, self.now.astimezone(TZ), reminding=True)):
+            self.said_details = True
+            out.append(f"This first text about it leaves out, or gets wrong, {' and '.join(left)}. Write it again with that, as one short sentence. If they corrected that since, go by the correction.")
         if text and text in self.said and not self.repeat_ok:
             self.repeat_ok = True
             out.append("You've already sent exactly that. Say it differently.")
