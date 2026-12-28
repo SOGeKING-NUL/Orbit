@@ -74,11 +74,12 @@ class Sim:
                 self.said_by_me.append((self.now, f"[the phone call to {ev['to_name']} is over: {ev['outcome']}. What was heard on it: {ev['transcript'] or 'nothing'}]"))
             self.inbox.append(ev)
 
-        self.files_sent = []  # ids of kept files the bot sent back
+        self.files_sent, self.shelf = [], {}  # names of files the bot sent back; our own storage: path -> bytes
         self.deps = agent.Deps(model=run_model, send=self.send, enqueue=enqueue, now=lambda: self.now,
                                fetch=lambda meta: (FILES / meta["name"]).read_bytes(),
                                read=lambda uid, meta, data: read_file(meta["name"], meta["mime"], data)[0],
-                               send_file=lambda uid, meta: self.files_sent.append(meta["name"]))
+                               send_file=lambda uid, meta, data: self.files_sent.append(meta["name"]),
+                               put=self.shelf.__setitem__, get=self.shelf.get, drop=lambda key: self.shelf.pop(key, None))
         tools.RUN.clear()
         tools.RUN.update({n: canned(n, f) for n, f in {**NOTHING, **case.get("tools", {}), **self.offer_food(case)}.items()})
         os.environ["PUBLIC_URL"] = "https://orbit.example"
@@ -424,6 +425,11 @@ def lint(s):
         first = re.search(r"[A-Za-z]", body)
         if first and first[0].isupper() and not re.match(r"\W*[A-Z][a-z']+ [A-Z]", body):  # a name of several words keeps its capitals
             return f"starts with a capital: {t[:50]!r}"
+
+
+def shelved(place, n):
+    """How many files (not counting their words) our own storage holds under tmp/ or keep/."""
+    return lambda s: None if (got := sum(k.startswith(place) and not k.endswith(".txt") for k in s.shelf)) == n else f"{got} files in {place}, expected {n}: {list(s.shelf)}"
 
 
 def ask(question, expect):

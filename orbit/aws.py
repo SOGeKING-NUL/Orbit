@@ -14,7 +14,9 @@ import uuid
 
 import boto3
 
+from botocore.config import Config
 from datetime import datetime, timezone
+from functools import cache
 
 from . import agent, calls, clock, gmail, store, web
 from .sarvam import Sarvam, aloud, form, read_file
@@ -51,6 +53,13 @@ def tg(method, **params):
     req = urllib.request.Request(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/{method}",
                                  data=json.dumps(params).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.load(resp)["result"]
+
+
+def tg_file(method, field, name, mime, data, **params):
+    body, kind = form(params, name, mime, data, field=field)
+    req = urllib.request.Request(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/{method}", data=body, headers={"Content-Type": kind})
+    with urllib.request.urlopen(req, timeout=20) as resp:
         return json.load(resp)["result"]
 
 
@@ -324,10 +333,7 @@ def speak(uid, text):
             log.info("voice note to %s: %d bytes, %s: %s", uid, len(audio), language, words)
             sent = "log-" + uuid.uuid4().hex
         else:
-            body, kind = form({"chat_id": uid, "caption": linked(text), "parse_mode": "HTML"}, "orbit.ogg", "audio/ogg", audio, field="voice")
-            req = urllib.request.Request(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendVoice", data=body, headers={"Content-Type": kind})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                sent = str(json.load(resp)["result"]["message_id"])
+            sent = str(tg_file("sendVoice", "voice", "orbit.ogg", "audio/ogg", audio, chat_id=uid, caption=linked(text), parse_mode="HTML")["message_id"])
     except Exception:
         log.exception("couldn't send a voice note, so it goes as text")
         return None
@@ -340,14 +346,41 @@ def speak(uid, text):
     return sent
 
 
-def send_file(uid, meta):
+def send_file(uid, meta, data=None):
     if not uid.lstrip("-").isdigit():
         return log.info("file to %s: %s", uid, meta.get("name"))
     kind = "photo" if meta["kind"] == "photo" else "document"
+    if data:
+        try:
+            return tg_file("send" + kind.capitalize(), kind, meta["name"], meta["mime"], data, chat_id=uid)
+        except Exception:
+            log.exception("couldn't send our own copy of a file, so it goes by Telegram's id")
     tg("send" + kind.capitalize(), chat_id=int(uid), **{kind: meta["id"]})
 
 
-DEPS = agent.Deps(model=Sarvam(), send=send, enqueue=enqueue, fetch=fetch, read=read, send_file=send_file, speak=speak)
+# ---- our own storage for files: a private bucket only the chat Lambda may touch ----
+
+@cache
+def s3():  # made on first use, so the webhook starts without it. It gives up soon: a turn may be waiting for the answer
+    return boto3.client("s3", config=Config(connect_timeout=3, read_timeout=10, retries={"total_max_attempts": 2}))
+
+
+def put(key, data):
+    s3().put_object(Bucket=os.environ["FILES_BUCKET"], Key=key, Body=data)
+
+
+def get(key):
+    try:
+        return s3().get_object(Bucket=os.environ["FILES_BUCKET"], Key=key)["Body"].read()
+    except Exception as e:  # a missing file reads as "access denied": the Lambda may not list what's there
+        log.warning("no stored file to read: %s", e)
+
+
+def drop(key):  # no error when there is nothing under it
+    s3().delete_object(Bucket=os.environ["FILES_BUCKET"], Key=key)
+
+
+DEPS = agent.Deps(model=Sarvam(), send=send, enqueue=enqueue, fetch=fetch, read=read, send_file=send_file, speak=speak, put=put, get=get, drop=drop)
 
 
 SARVAM = "https://api.sarvam.ai/speech-to-text"

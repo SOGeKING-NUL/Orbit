@@ -56,6 +56,39 @@ resource "aws_dynamodb_table" "main" {
   point_in_time_recovery { enabled = true }
 }
 
+# ---- files people share -------------------------------------------------------
+# tmp/ goes after 90 days (FILE_DAYS in orbit/store.py), keep/ stays. Not versioned on purpose: deleted has to mean gone.
+
+resource "aws_s3_bucket" "files" {
+  bucket = "${local.name}-files-${data.aws_caller_identity.me.account_id}"
+  lifecycle { prevent_destroy = true }
+}
+
+resource "aws_s3_bucket_public_access_block" "files" {
+  bucket                  = aws_s3_bucket.files.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "files" {
+  bucket = aws_s3_bucket.files.id
+  rule {
+    apply_server_side_encryption_by_default { sse_algorithm = "AES256" }
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "files" {
+  bucket = aws_s3_bucket.files.id
+  rule {
+    id     = "tmp"
+    status = "Enabled"
+    filter { prefix = "tmp/" }
+    expiration { days = 90 }
+  }
+}
+
 # ---- queues ------------------------------------------------------------------
 
 resource "aws_sqs_queue" "chat_dlq" {
@@ -115,6 +148,29 @@ resource "aws_iam_role_policy" "fn" {
   ] })
 }
 
+# The chat Lambda alone reads and writes people's files, so it has a role of its own: the shared policy plus the bucket.
+resource "aws_iam_role" "chat" {
+  name               = "${local.name}-chat-fn"
+  assume_role_policy = aws_iam_role.fn.assume_role_policy
+}
+
+resource "aws_iam_role_policy_attachment" "chat_logs" {
+  role       = aws_iam_role.chat.name
+  policy_arn = aws_iam_role_policy_attachment.logs.policy_arn
+}
+
+resource "aws_iam_role_policy" "chat" {
+  role   = aws_iam_role.chat.id
+  policy = aws_iam_role_policy.fn.policy
+}
+
+resource "aws_iam_role_policy" "chat_files" {
+  role = aws_iam_role.chat.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = "${aws_s3_bucket.files.arn}/*" },
+  ] })
+}
+
 locals {
   env = {
     ORBIT_TABLE    = aws_dynamodb_table.main.name
@@ -134,7 +190,7 @@ locals {
 resource "aws_lambda_function" "fn" {
   for_each         = local.fns
   function_name    = "${local.name}-${each.key}"
-  role             = aws_iam_role.fn.arn
+  role             = each.key == "chat" ? aws_iam_role.chat.arn : aws_iam_role.fn.arn
   runtime          = "python3.13"
   architectures    = ["arm64"]
   memory_size      = 512
@@ -142,7 +198,8 @@ resource "aws_lambda_function" "fn" {
   timeout          = each.value.timeout
   filename         = data.archive_file.code.output_path
   source_code_hash = data.archive_file.code.output_base64sha256
-  environment { variables = local.env }
+  environment { variables = merge(local.env, each.key == "chat" ? { FILES_BUCKET = aws_s3_bucket.files.bucket } : {}) }
+  depends_on = [aws_iam_role_policy.chat, aws_iam_role_policy.chat_files, aws_iam_role_policy_attachment.chat_logs] # or it runs a moment without them
 }
 
 resource "aws_cloudwatch_log_group" "fn" {

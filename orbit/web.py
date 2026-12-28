@@ -38,12 +38,20 @@ PUBLIC = {
     "": ("Orbit", """<h1>Orbit</h1><p>Orbit is a personal assistant you text on Telegram. It answers questions, keeps reminders and lists,
 finds things for you, and, only after you say yes, does things for you, like sending an email from your own Gmail.</p>
 <p>It's a small private pilot: you can only use it with an invite from its owner.</p>"""),
-    "/privacy": ("Orbit privacy policy", """<h1>Privacy policy</h1><p class="muted">Last updated 24 December 2026</p>
-<h2>What Orbit keeps</h2><p>Your messages and its replies, the facts and reminders it saves for you, lists, files you ask it to keep,
-calendar links you give it, and, if you connect Gmail, a key that lets it send email for you. It's all stored in one database
+    "/privacy": ("Orbit privacy policy", """<h1>Privacy policy</h1><p class="muted">Last updated 28 December 2026</p>
+<h2>What Orbit keeps</h2><p>Your messages and its replies, the facts and reminders it saves for you, lists, photos and documents you send (see below),
+calendar links you give it, and, if you connect Gmail, a key that lets it send email for you. It's all stored
 on Amazon Web Services in Mumbai, encrypted at rest. During the pilot the owner can read the chats to fix problems.</p>
-<h2>Who else sees it</h2><p>To answer you, Orbit sends parts of your messages to: Sarvam, which runs the AI model and turns voice notes
-into text; Monid, for web lookups (only what the search needs, and it asks you before a detail it saved about you goes out); Telegram, which carries the chat;
+<h2>Photos and documents</h2><p>Every photo or document you send goes to Sarvam, which reads the words on it for Orbit. Sarvam's documentation says
+it keeps uploads and results for 45 days by default. Orbit also keeps its own copy, the file and those words, in Mumbai for 90 days, so you can ask about it
+later. Tell Orbit to keep a file and it stays until you say delete. Tell it to delete one and the file and its words are gone from Orbit at once. The chat app
+still has the file you sent, until you delete it there. What Orbit wrote to you about a file stays in your chat history, and a one-line description of it,
+without phone, account or ID numbers, can stay in Orbit's database backups for up to 35 days.</p>
+<p>Orbit doesn't store a file when the words on it show a card number, a PIN, a password or a one-time code, even if you ask. An identity document (Aadhaar, PAN card,
+passport, driving licence or voter ID) is stored only if you ask for that when you send it. Software recognises these by the words on them, so it can miss one
+that is hard to read: tell Orbit to delete anything you don't want kept.</p>
+<h2>Who else sees it</h2><p>To answer you, Orbit sends parts of your messages to: Sarvam, which runs the AI model, turns voice notes
+into text and reads photos and documents; Monid, for web lookups (only what the search needs, and it asks you before a detail it saved about you goes out); Telegram, which carries the chat;
 and Google, to read a calendar you share, send email you've approved, and check for replies to it if you allowed that. Nothing is sold, and nothing is used for ads.</p>
 <h2>Gmail</h2><p>If you connect Gmail, Orbit asks Google for permission to send email (gmail.send). It shows you every email word for word
 and sends it only after your yes. A second permission, to read your email (gmail.readonly), is asked for only if you send /replies. Google grants it for your whole mailbox,

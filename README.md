@@ -28,7 +28,7 @@ A personal agent: text it anything, it makes sure it happens.
 - `orbit/actions.py` is the approval step for anything that really happens outside the chat. The model can only ask; code shows the person exactly what would happen, with two choices, and runs it once after a tap or a plain "yes". Only a test action exists so far.
 - `docs/system-design.excalidraw` is the current design; open it at excalidraw.com.
 - `orbit/guard.py` holds the checks code makes so the model doesn't have to be trusted: secrets are stripped on arrival, a detail pulled from memory goes into a lookup only after a yes, and a web address the model built is refused.
-- Memory is in the same table: keyed facts, named lists (code adds up amounts), kept files, and a search over old messages. `docs/plan.md` has the design and what is built.
+- Memory is in the same table: keyed facts, named lists (code adds up amounts), what each shared file is, and a search over old messages. The files themselves are in a private bucket (see "Photos and documents"). `docs/plan.md` has the design and what is built.
 - `orbit/aws.py` and `infra/` hold the Lambdas, queues and table, and the Telegram side: the webhook, voice notes (transcribed by Sarvam) and sending. Texts that arrive within 8 seconds of each other get one answer. If a text is cut off and nothing follows, the bot asks about it 3 minutes later.
 
 ## Test
@@ -52,7 +52,18 @@ A voice note is transcribed by Saaras, and the reply goes back as a voice note w
 
 ## Photos and documents
 
-The chat model takes text only, so Sarvam's Document AI (Parse) reads the words off a photo, PDF or Word file and the model gets those, in that turn only. It took about 2 seconds a page in our tries and costs half a rupee a page.
+The chat model takes text only, so Sarvam's Document AI (Parse) reads the words off a photo, PDF or Word file and the model gets those, in that turn only. It took about 2 seconds a page in our tries and costs half a rupee a page. Up to five files are read in one turn, side by side; with more, Orbit says how many it didn't read.
+
+Orbit keeps its own copy, so a file can be asked about days later and doesn't depend on the chat app:
+
+- The bucket `orbit-sarvam-files-<account id>` holds the file at `tmp/<uid>/<id>` and the words read off it at `<id>.txt` next to it. `tmp/` is emptied after 90 days. "Keep that bill" moves both to `keep/`, which has no end; so does a reminder made from a file that repeats or is due more than 60 days later. Only the chat Lambda's role can touch the bucket, and it isn't versioned, so deleted is gone.
+- The table has a small `FILE#` row per file: what it is, in one line without phone, account or ID numbers, and until when. The words are not in the table because its backups last 35 days.
+- The copy is made after the reply is sent. If that fails it's logged, and the file is read from the chat app again when it's needed.
+- A file showing a card number, PIN, password or one-time code is never stored. An Aadhaar card, PAN card, passport, driving licence or voter id is stored only when they ask for it in that request. `orbit/guard.py` goes by the words that were read, so a card Sarvam can't read isn't recognised.
+- The model's tools are `find_files`, `open_file`, `save_file`, `send_file` and `delete_file`. Code checks that the person's own words ask for a deletion, and for keeping an identity document. A file opened again is as untrusted as a fresh one.
+- For another chat app, its events need a `file` with an `id`, `name`, `kind` and `mime`, and its own `fetch` and `send_file`. Everything else stays.
+
+What to know about the reading:
 
 - Codes, PINs and card numbers on it are stripped before the model sees the text.
 - A UPI ID counts as "from their photo" only if it is really in the text that was read. A phone number on a photo is never called.
