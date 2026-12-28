@@ -29,7 +29,7 @@ A personal agent: text it anything, it makes sure it happens.
 - `docs/system-design.excalidraw` is the current design; open it at excalidraw.com.
 - `orbit/guard.py` holds the checks code makes so the model doesn't have to be trusted: secrets are stripped on arrival, a detail pulled from memory goes into a lookup only after a yes, and a web address the model built is refused.
 - Memory is in the same table: keyed facts, named lists (code adds up amounts), kept files, and a search over old messages. `docs/plan.md` has the design and what is built.
-- `orbit/aws.py` and `infra/` hold the Lambdas, queues and table, and the Telegram side: the webhook, voice notes (transcribed by Sarvam) and sending. Texts that arrive within 8 seconds of each other get one answer. If a text is cut off and nothing follows, the bot asks about it 3 minutes later.
+- `orbit/aws.py` and `infra/` hold the Lambdas, queues and table, and the Telegram side: the webhook, voice notes (transcribed by Sarvam) and sending. A message gets a 👀 the moment it arrives, which comes off when it's handled; "typing" stays on meanwhile, and after 30 seconds one line says it's still being worked on. Texts that arrive within 8 seconds of each other get one answer. If a text is cut off and nothing follows, the bot asks about it 3 minutes later.
 
 ## Test
 

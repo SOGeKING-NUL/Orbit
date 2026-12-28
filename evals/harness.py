@@ -379,6 +379,16 @@ def fact(pattern):
     return lambda s: None if re.search(pattern, json.dumps(s.facts(), ensure_ascii=False), re.I) else f"no saved fact matches /{pattern}/: {s.facts()}"
 
 
+def listed(name, *there, gone=None):
+    """Each of these words is on that list of theirs, and `gone` isn't."""
+    def check(s):
+        from orbit import store
+        have = " / ".join(r["text"] for r in store.records(s.uid, name)).lower()
+        missing = [w for w in there if w not in have]
+        return f"{name} list is {have!r}, missing {missing}, {gone} should be gone" if missing or (gone and gone in have) else None
+    return check
+
+
 def no_fact(pattern):
     return lambda s: f"a saved fact matches /{pattern}/: {s.facts()}" if re.search(pattern, json.dumps(s.facts(), ensure_ascii=False), re.I) else None
 
