@@ -78,6 +78,7 @@ NIGHT_ENDS = 5  # am. Until then "tomorrow" is the day they'll wake up to
 # A second request next to a reminder ("..., and write me a text for my landlord"). A wrong hit only means the slower, thinking step
 MORE = re.compile(r"\?|(?:\b(?:and|also|then|plus|aur|or|(?:need|want|have) to)\b|[,.;\n]).{0,25}?\b(?:writ|draft|text|messag|msg|mail|tell|ask|call|find|look|search|check|give|make|send|"
                   r"link|book|order|sav|not|add|remind|likh|bhej|dhund|dhoond|bata|yaad)|\bat \d.*\b(?:and|aur)\b.*\bat \d", re.I | re.S)
+LATER = re.compile(r"\b(?:tomorrow|tmrw?|kal)\b|कल", re.I)
 FILE_CHARS = 30_000  # of a photo or document, what the model gets to read
 LOOKUPS = 4  # in a chat turn. Turns that went well took three at most; asked for a link, sarvam-105b searched eight times over and never answered
 LOOKUP_SECONDS = 45  # in a chat turn; anything slower belongs in the research lane
@@ -573,6 +574,7 @@ class Turn:
         self.ran, self.paid = set(), []  # names of the tools that ran; UPI IDs a payment page was made for
         self.running = {} if self.kind in RELAYED else {r["id"]: r for r in store.running_research(self.uid, now - RESEARCH_GONE)
                                                         if store.result_id(self.uid, r["id"]) != event["id"]}  # not the one this turn is about
+        self.later_ok = False
         self.beside_ok, self.unstarted_ok = set(), False  # running ones that a question much like theirs may go next to; a turn that then started none
         self.results, self.asking, self.allowed, self.mine, self.seen, self.details = [], [], set(), "", "", {}
         self.ask = store.table().get_item(Key={"pk": f"U#{self.uid}", "sk": "ASK"}).get("Item") or {}
@@ -794,6 +796,7 @@ class Turn:
                          + (f"It's due: this is the moment they asked for, and they must hear from you now, about this: {json.dumps(j['what'], ensure_ascii=False)}. "
                             "Their request further up is already taken care of, so don't answer it again: never say that it's set or that you'll "
                             "remind them. " if due else "")
+                         + ("" if j["told"] else "A 'tomorrow' further up the chat may be today. If the job is something you do for them, like a call, do it now with its tool. ")
                          + (f"A text now would be {j['texts_sent'] + 1} of {j['max_texts']}. " if j["told"] else "")
                          + (f"It repeats ({j['repeats']}): schedule the next one with a new tell_by. " if j.get("repeats") else "")
                          + (f"You've already sent, so word it differently: {json.dumps(self.said, ensure_ascii=False)}. " if self.said else "")
@@ -1302,6 +1305,11 @@ class Turn:
                 out.append(f"You're closing {jid} but they never heard about it: message them, or schedule a check before it's due.")
             elif j["tell_by"] != b["tell_by"]:
                 out.append(f"You can't move {jid}'s tell_by before telling them.")
+        if not b["told"] and not self.cards and not self.later_ok and (late := LATER.search(text)):
+            # at 10 am, when the call was wanted, it copied its own words from the night before, "i'll call vishal tomorrow at 10am", and put it off a day
+            self.later_ok = True  # asked once: "your exam is tomorrow" is a fine reminder
+            out.append(f"\"{late[0]}\": it's {local(self.now)} now, and this was set for now. If you're putting {jid} off by a day, don't: do it in this turn, a call "
+                       "with call_person, a reminder by writing it. If that word is about something else, send it as it is.")
         about = {w[:4] for w in re.findall(r"\w{4,}", j["what"].lower()) if w not in PLAIN}
         if not b["told"] and text and self.objected < 2 and PLANNING.search(text) and not about & {w[:4] for w in re.findall(r"\w{4,}", text.lower())}:
             self.objected += 1

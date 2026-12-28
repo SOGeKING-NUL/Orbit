@@ -234,6 +234,17 @@ def test_planning_talk_is_no_reminder_before_the_deadline_either(talk):
     assert [t for _, t in w.phone][1:] == ["landlord ko bol do"]
 
 
+@pytest.mark.parametrize("second, heard", [("time to call vishal", "time to call vishal"), ("your exam is tomorrow, pack the admit card", "your exam is tomorrow, pack the admit card")])
+def test_what_is_due_now_is_not_put_off_till_tomorrow(second, heard):
+    due = T0 + timedelta(hours=2)  # live: at 10 am it repeated "i'll call vishal tomorrow at 10am" from the night before, and nothing happened
+    w = World(reminder_policy(due + timedelta(hours=5), first_wake=due, on_wake=lambda w, ctx, started, jid: reply(
+        text(second if "putting" in ctx else "i'll call vishal tomorrow at 10am")) if started else
+        reply(tool("schedule_job", job_id=jid, wake_at=at(due + timedelta(days=1))))))
+    w.say("remind me")
+    w.run_until(due + timedelta(minutes=2))
+    assert [t for _, t in w.phone][1:] == [heard]
+
+
 def test_a_repeating_reminder_is_not_ended_by_the_bot(monkeypatch):
     seen, first, step = outputs(monkeypatch), T0 + timedelta(hours=2), []
     def policy(w, ctx, started, system):
