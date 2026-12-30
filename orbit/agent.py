@@ -37,7 +37,18 @@ TZ = ZoneInfo(prompts.TZ)
 SORRY = "sorry, something broke on my side. send that again?"
 WELCOME = """hey, i'm orbit, {by} added you
 
-just text me when you need something, like "remind me to pay rent on the 5th" or "find a dentist near me"
+i'm a personal agent that lives in this chat, built for sarvam's year-end hackathon and running on sarvam's models
+
+a few things to try:
+"remind me to pay rent on the 5th"
+"find a dentist near me"
+send a photo of a bill and say "remind me 2 days before it's due"
+send a voice note instead of typing, or ask me for a voice note back
+"what do you know about me?"
+
+i get things ready and you take the last step: i never pay, book or order by myself
+
+more on what i can do: https://orbit.ut34v.dev
 
 {by}'s still testing me and can read our chats, so nothing too private for now
 
