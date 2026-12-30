@@ -1303,6 +1303,7 @@ def test_payment_goes_only_to_a_payee_they_gave(monkeypatch):
     w2.say("pay aman 500 on aman.new@ybl", eid="e")                 # a different ID for a saved person: flagged as changed
     assert "You know aman as aman@okaxis" in seen[-1]["content"]
     token = re.search(r"/pay/([a-z]{26})", seen[-1]["content"])[1]
+    monkeypatch.setattr(web, "datetime", type("Then", (datetime,), {"now": classmethod(lambda cls, tz=None: T0)}))  # a link lasts 14 days from T0
     w2.say("pay aman 500, new id in the pic", eid="f")              # remember-then-pay in one turn: both refused, nothing overwritten
     assert all(o.get("is_error") for o in seen[-2:]) and store.facts("me")["person.aman.upi"]["value"] == "aman@okaxis"
 
