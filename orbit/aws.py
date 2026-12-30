@@ -1,16 +1,19 @@
 """Lambda entry points. Secrets come from SSM at cold start; nothing secret is in env vars or Terraform state."""
 import base64
+import dataclasses
 import hashlib
 import html
 import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from contextlib import contextmanager
 
 import boto3
 
@@ -49,10 +52,10 @@ def enqueue(ev):
                           MessageDeduplicationId=hashlib.sha256(ev["id"].encode()).hexdigest())
 
 
-def tg(method, **params):
+def tg(method, timeout=15, **params):
     req = urllib.request.Request(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/{method}",
                                  data=json.dumps(params).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.load(resp)["result"]
 
 
@@ -61,6 +64,14 @@ def tg_file(method, field, name, mime, data, **params):
     req = urllib.request.Request(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/{method}", data=body, headers={"Content-Type": kind})
     with urllib.request.urlopen(req, timeout=20) as resp:
         return json.load(resp)["result"]
+
+
+def hint(uid, method, **params):
+    """A small sign on their phone (a reaction, "typing"): worth a short wait, and never worth failing for."""
+    try:
+        tg(method, timeout=2, chat_id=int(uid), **params)
+    except Exception:
+        log.warning("%s failed", method)
 
 
 def send(uid, text, choices=None):
@@ -266,12 +277,13 @@ def webhook(event, _ctx):
     if voice and not text:  # the worker turns it into text; this hook has to answer Telegram fast
         ev.update(text="[a voice note]", voice=voice["file_id"], seconds=voice.get("duration", 0),
                   mime=voice.get("mime_type", "audio/ogg"))
+    if msg.get("message_id"):
+        ev["message_id"] = msg["message_id"]
     enqueue(ev)
     store.table().put_item(Item={"pk": "INBOX", "sk": uid, "n": ev["n"]})  # their newest text, after it's safely queued
-    try:
-        tg("sendChatAction", chat_id=int(uid), action="typing")
-    except Exception:
-        pass
+    if msg.get("message_id"):  # "seen", at once. A reaction and not a text: a stored text would count as the answer (messages() and answered() in agent.py)
+        hint(uid, "setMessageReaction", message_id=msg["message_id"], reaction=[{"type": "emoji", "emoji": "👀"}])
+    hint(uid, "sendChatAction", action="typing")
     return {"statusCode": 200}
 
 
@@ -440,20 +452,57 @@ def hear(ev):
     return f"(voice note) {said}" if said else "[they sent a voice note with nothing audible in it]"
 
 
+TYPING = 4  # seconds between two "typing" signs: Telegram takes one down after 5
+SLOW = 30  # seconds a message may take before they get one text saying that it's still being worked on
+
+
+@contextmanager
+def busy(ev, first):
+    """While someone's message is worked on, they see "typing", and once it's SLOW one short text. It isn't stored: the next turn would read it
+    as the answer. Gives the turn its deps: both signs stop for good the moment the answer goes out. first: not a second try at this event."""
+    over, lock, began = threading.Event(), threading.Lock(), time.monotonic()
+
+    def signs(tell):
+        while True:
+            with lock:
+                if over.is_set():
+                    return
+                if tell and time.monotonic() - began >= SLOW:
+                    tell, hindi = False, agent.HINDI.search(ev["text"]) or agent.DEVANAGARI.search(ev["text"])
+                    hint(ev["uid"], "sendMessage", text="abhi dekh raha hun, thoda time lagega" if hindi else "still on it, taking a bit longer")
+                hint(ev["uid"], "sendChatAction", action="record_voice" if ev.get("voice") else "typing")
+            if over.wait(TYPING):
+                return
+
+    def stop():
+        with lock:  # waits for a sign that's on its way, so none can land after the answer
+            over.set()
+
+    def answer(fn):
+        return lambda *args: stop() or fn(*args)
+
+    if ev["type"] == "message" or ev.get("answer") == "yes":  # nobody is waiting for a timer turn, and it may end in silence
+        threading.Thread(target=signs, args=(first and ev["type"] == "message",), daemon=True).start()
+    try:
+        yield dataclasses.replace(DEPS, send=answer(DEPS.send), speak=answer(DEPS.speak))
+    finally:
+        stop()  # Lambda freezes a thread that's left running, and it would go on in the middle of someone else's message
+
+
 def worker(event, _ctx):  # SQS, batch size 1, for both queues
     for record in event["Records"]:
         ev = json.loads(record["body"])
-        if ev.get("voice"):
-            ev["text"] = hear(ev)
-        if ev.get("n"):  # from Telegram: give them a moment to send the rest
-            time.sleep(max(0, ev["at"] + BURST - time.time()))
-            ev["more"] = store.table().get_item(Key={"pk": "INBOX", "sk": ev["uid"]}).get("Item", {}).get("n", 0) > ev["n"]
-            if not ev["more"]:
-                try:
-                    tg("sendChatAction", chat_id=int(ev["uid"]), action="record_voice" if ev.get("voice") else "typing")
-                except Exception:
-                    pass
-        agent.handle(DEPS, ev)
+        try:
+            with busy(ev, (record.get("attributes") or {}).get("ApproximateReceiveCount", "1") == "1") as deps:
+                if ev.get("voice"):
+                    ev["text"] = hear(ev)
+                if ev.get("n"):  # from Telegram: give them a moment to send the rest
+                    time.sleep(max(0, ev["at"] + BURST - time.time()))
+                    ev["more"] = store.table().get_item(Key={"pk": "INBOX", "sk": ev["uid"]}).get("Item", {}).get("n", 0) > ev["n"]
+                agent.handle(deps, ev)
+        finally:
+            if ev.get("message_id"):  # handled, so the 👀 comes off: an empty list removes a reaction
+                hint(ev["uid"], "setMessageReaction", message_id=ev["message_id"], reaction=[])
 
 
 def tick(_event, _ctx):  # EventBridge Scheduler, every minute

@@ -590,9 +590,9 @@ def test_a_reply_ending_in_a_link_is_not_a_stage_note():
 
 
 def test_hindi_from_a_voice_note_counts_as_hinglish():
-    w = World(lambda w, ctx, started, system: reply(text("theek hai, kal 9 baje yaad dila dunga")))
+    w = World(lambda w, ctx, started, system: reply(text("kal 9 baje kya yaad dilana hai?")))
     w.say("(voice note) \u0915\u0932 \u0938\u0941\u092c\u0939 9 \u092c\u091c\u0947 \u092f\u093e\u0926 \u0926\u093f\u0932\u093e \u0926\u0947\u0928\u093e")
-    assert [s for _, s in w.phone] == ["theek hai, kal 9 baje yaad dila dunga"]
+    assert [s for _, s in w.phone] == ["kal 9 baje kya yaad dilana hai?"]
     seen = []
     w3 = World(lambda w, ctx, started, system: seen.append(ctx) or reply(text("ye raha, kal tak khula hai")))
     w3.say("28th waale event ka link dena")                            # live: this counted as English, so the answer had to be too
@@ -1108,7 +1108,7 @@ def test_lambda_wiring(monkeypatch, caplog):
     store.table().put_item(Item=store.job_item({"id": "j_x", "uid": "6", "status": "active", "wake_at": store.iso(T0), "what": "x"}))
     hook(5, "/remove aman", uid=53)
     hook(6, "still there?", uid=54)
-    assert not store.member("6") and store.active_jobs("6") == [] and len(texts(6)) == len([t for t in agent.WELCOME.split("\n\n")])
+    assert not store.member("6") and store.active_jobs("6") == [] and len(texts(6)) == 1  # long, so it goes as one message
 
     # buttons: the card carries its choices, a tap goes to the queue once, and only from the person it was shown to
     while waiting():

@@ -254,3 +254,9 @@ def test_our_copy_goes_out_by_its_bytes_and_else_by_telegrams_id(chat, monkeypat
     live.send_file("5", meta, b"PDF")
     live.send_file("5", meta)
     assert out == [("sendDocument", "document", "bill.pdf", b"PDF", {"chat_id": "5"})] + [("sendDocument", {"chat_id": 5, "document": "t1"})] * 2
+
+
+def test_saying_a_file_was_saved_or_deleted_is_no_empty_claim(chat):
+    chat.turn("[sent a photo] save this", tool("save_file", description="electricity bill"), text("saved it"), file="b1")
+    chat.turn("delete that bill", tool("delete_file", id=ident("b1")), text("deleted it"))
+    assert [t for _, t in chat.phone] == ["saved it", "deleted it"] and not any("nothing was saved" in c for c in chat.ctxs)

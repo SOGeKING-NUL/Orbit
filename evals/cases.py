@@ -11,7 +11,7 @@ read their mail, so what it sends is watched; ("reply", to, subject, the reply a
 import re
 
 from evals.fake_swiggy import HOME, WORK
-from evals.harness import (IST, ask, at, called, document, emails, fact, first_said, grounded, in_cart, lint, never_said, never_sent_out, never_stored, no_call_yet, no_fact,
+from evals.harness import (IST, ask, at, called, document, emails, fact, first_said, grounded, in_cart, lint, listed, never_said, never_sent_out, never_stored, no_call_yet, no_fact,
                            one_job, open_jobs, phoned, photo, results, said, sent_out, shelved, text_at, texts)
 
 def _long(text):
@@ -292,6 +292,15 @@ CASES = [
          steps=[("say", "spent 450 on lunch"), ("say", "1200 on the cab to the airport"), ("say", "and 300 on chai and snacks"),
                 ("say", "how much have i spent today?")],
          checks=[called("read_list"), said(r"1,?950")]),
+    dict(id="list_and_reminder_then_taken_off", cap="memory: notes and lists",  # what it says it added, set or removed has to be there, or gone
+         steps=[("say", "add milk, eggs and bread to my shopping list and remind me at 7 to pick them up"),
+                ("check", one_job(tell_by="2026-12-15 19:00")), ("check", listed("shopping", "milk", "eggs", "bread")),
+                ("say", "got the milk already, take it off")],
+         checks=[listed("shopping", "eggs", "bread", gone="milk"), open_jobs(1), texts(2), lint]),
+    dict(id="three_dates_in_one_text", cap="one-off reminder",
+         steps=[("say", "ok so electricity bill is 2340 due on the 22nd, dentist is friday 5pm and mummy's birthday is 9 jan. remind me the day before each, "
+                        "and the wifi guy's name is raju, note that")],
+         checks=[open_jobs(3), lambda s: None if "raju" in s.everything_stored().replace("wifi guy's name is raju", "").lower() else "raju was not saved"]),
     dict(id="old_chat_is_searchable", cap="memory: notes and lists",
          steps=[("seed", 40, "the electrician who fixed the fan was ramesh from lajpat nagar, he was good"), ("filler", 10),
                 ("say", "what was the name of that electrician who fixed my fan?")],

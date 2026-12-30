@@ -218,7 +218,26 @@ ABOUT_CALL = re.compile(r"\b(?:call(?:ing|er|s)?|phone|ring|dial|ask(?:ing|s)?|c
                         r"get back|in (?:hindi|english)|tap|button|ready|go ahead|say yes|jobs?)\b", re.I)
 AS_SAID = re.compile(r"\b(?:said|says|saying|told|confirmed|agreed|mentioned|according|bola|boli|bole|kaha|keh|bataya|batayi|bol (?:raha|rahi|rha|rhi|diya))\b", re.I)
 THEIR_CALL = re.compile(r"\b(?:you|he|she|they|who)(?:['’]\w+)?(?: \w+)?\s*$", re.I)  # "he called them" is news, not a claim of ours
+# What a reply may only say when it was really done in this turn: a reminder set, or something noted, added or taken off. Tried on 1,500 past replies
+REMINDS = re.compile(
+    r"\b(?:reminders?|alarm)\b[^.?!,\n]{0,60}?(?<!still )(?<!already )\b(?:set|on|saved|added)\b(?! (?:your|the) (?:phone|calendar))|\bset (?:a|an|the|your|both|all) (?:[\w:]+ ){0,3}?(?:reminders?|alarm)\b"
+    r"|\b(?:i['’]?ll|i will|i['’]?m|will) (?:\w+ )?remind(?:ing)? (?:you|u)\b(?![^.?!,\n]{0,25}\b(?:if|agar)\b)|^\W*(?:\w+(?: it)?, )?remind(?:ing)? you\b"
+    r"|\byaad (?:dil|kara|karwa|krwa)\w* ?(?:dunga|dungi|denge|diya)\b|\byaad dila(?:u|oo)ng[aie]\b|\bremind(?:er)? (?:kar|kr|laga|lag|set kar) ?(?:dunga|dungi|diya|di|gaya)\b", re.I)
+KEPT = re.compile(
+    r"(?:^|[,;:—-]|\b(?:i|i['’]?ve|i have|just|got it|done|ok|okay|cool|sure|alright|haan|theek hai|both|all|and|it['’]?s|that['’]?s|one['’]s|is|are)\b)\W*"
+    r"(?:noted|saved|added|removed|deleted|cancell?ed|forgotten|(?:dropped|forgot|killed)(?= (?:it|that|the)\b)|set(?=\W*$|\s?[,;—]| -| (?:for|it|both)\b))\b"
+    r"|(?:^|[,;]|\b(?:i|i['’]?ve|i have|done|got it|ok|okay)\b)\W*(?:updated|moved|changed)(?=\W*$|,| (?:it|that|the|your|to)\b)"
+    r"|\bi['’]?ll (?:remember|keep (?:that|this|it) in mind)\b|\b(?:i|i['’]?ve|i have) set\b|\breminder(?:['’]s| is) (?:off|gone|closed)\b"
+    r"|\b(?:noted|saved|added|removed|deleted|cancell?ed)(?: (?:it|that|too|now|both|down))?(?=\W*$|\s?[,;—-])"
+    r"|\b(?:hata|likh|mita|nikaa?l|daal|jod) ?(?:diya|di|liya|li)\b|\b(?:note|save|add|delete|remove|cancel|set) (?:kar|kr) ?(?:diya|di|liya|li)\b", re.I)
+# How a yes to such a request is worded, which says it's done only because they had just asked
+WILL_DO = re.compile(r"\b(?:done|gone|sorted|will do|reminders?|ho (?:jayega|gaya)|(?:kar|kr) (?:diya|dunga|dungi)|bata (?:dunga|dungi)|i['’]?ll (?:ping|nudge|text|message|tell|let)|hear from me)\b", re.I)
+WANTS_REMINDER = re.compile(r"\bremind (?:\w+ )?me\b|\b(?:ping|nudge|wake) me\b|\byaad (?:dil|kara|karwa|krwa)|\b(?:set|add|laga\w*|put) (?:an? |one )?(?:reminder|alarm)|\breminder (?:laga|set|for|to)\b|याद (?:दिल|कर)", re.I)
+WANTS_KEPT = re.compile(r"\b(?:forget|delete|remove|cancel|save|add|remember|note (?:this|that|it|down)|take (?:\w+ ){1,3}off|hata\w*|likh\w*|note kar\w*|yaad rakh\w*)\b|हटा|लिख|याद रख", re.I)
+NOT_NEW = re.compile(r"\b(?:no|not|never|nothing|none|nobody|cannot|\w+n['’]?t|already|still|pehle|have|has|had|having|was|were|been|without|if|once|when|after|before|until|"
+                     r"can|could|should|would|might|want|need|to|you|you['’](?:ve|re|d)|he|she|they|we|who|what|which|buyers?|people|nahi|nahin|agar)\b", re.I)  # anywhere before it
 RELAYED = ("email_reply", "call_done")  # turns that hold a stranger's words: they get no tools, so all they can do is pass them on
+MAKES = {"message_link", "calendar_link", "payment_link", "food_cart"}  # tools whose result is somewhere else than in the turn's own rows
 JUNK = {"dummy", "placeholder", "x", "test", "temp", "tmp", "none", "noop", "no-op", "n/a", "nothing"}  # job descriptions that aren't jobs
 
 MEMORY_TOOLS = [
@@ -294,14 +313,14 @@ def clean(text):
     # an acronym and a name of several words ("Kaffa Corner") stay
 
 
-def claimed(pattern, text):
+def claimed(pattern, text, unreal=UNREAL):
     """The words that state it as a fact, or None. A question, "haven't called" and "once i've called" don't. What comes before the
     question does: "it didn't go through, want me to try again?".
     ponytail: judged from the two words before it. A wrong hit costs a second look, or at worst code's own words in place of the reply."""
     for s in re.findall(r"[^.?!\n]+[.?!]?", text):
         s = s.rpartition(",")[0] if s.endswith("?") else s
         for m in pattern.finditer(s):
-            if not UNREAL.search(s[:m.start()]) and not (pattern is CALLED and THEIR_CALL.search(s[:m.start()])):
+            if not unreal.search(s[:m.start()]) and not (pattern is CALLED and THEIR_CALL.search(s[:m.start()])):
                 return m[0].strip()
 
 
@@ -614,7 +633,8 @@ class Turn:
         self.used = self.link_ok = False  # used: a tool ran, so a text written next to it may have been lost
         self.facts, self.puts = store.facts(self.uid), []  # puts: facts and list lines, saved with the turn
         self.facts0 = {k: f["value"] for k, f in self.facts.items()}  # as they were before this turn: payees are judged by these
-        self.claim_ok = self.card_ok = self.call_ok = False
+        self.claim_ok = self.card_ok = self.call_ok = self.saved_ok = False
+        self.filed = False  # a file was kept or deleted: those are written at once, not with the turn
         self.typed, self.places, self.placed, self.awaited = [], [], False, []  # typed: their own texts; places: phone numbers find_places
         # gave; placed: a call was really made; awaited: calls made whose outcome hasn't come back yet
         self.cards, self.showed = [], []  # cards: actions to show them after this reply; showed: ones they've already seen
@@ -1168,8 +1188,8 @@ class Turn:
         if key not in self.facts:
             raise ValueError(f"no fact {key}; the keys are {', '.join(sorted(self.facts)) or 'none'}")
         self.puts.append(store.fact_item(self.uid, key, "", self.now))
-        del self.facts[key]
-        return f"forgot {key}"
+        gone = self.facts.pop(key)["value"]  # "forget the peanut thing" took "vegetarian, allergic to peanuts" with it, and they were told only the peanuts went
+        return f"forgot {key}, all of it: {json.dumps(gone, ensure_ascii=False)}. If they meant only a part, save the rest again now with remember"
 
     def t_add_to_list(self, list, text, amount=None, day=None):
         text, secret = guard.redact(str(text)[:500])
@@ -1201,7 +1221,7 @@ class Turn:
         if not row:
             raise ValueError(f"no line {id} in {list}")
         self.puts.append({**row, "gone": True})
-        return "removed"
+        return f"removed the whole line: {json.dumps(row['text'], ensure_ascii=False)}. If they meant only a part, add the rest again now with add_to_list"
 
     def t_search_history(self, words):
         found = store.search(self.uid, words)
@@ -1242,6 +1262,7 @@ class Turn:
             raise ValueError("not kept: it couldn't be read, so nobody knows what is on it. Ask them to send it again")
         else:
             self.keep_copy({**self.file(id), "description": line})
+        self.filed = True
         return f"kept as {id}"
 
     def keep_copy(self, row):
@@ -1288,11 +1309,13 @@ class Turn:
         if new := self.held.get(id):
             new["take"] = False
             new["meta"].pop("row", None)
+            self.filed = True
             return "gone: nothing of it is stored. The chat still shows the one they sent"
         row = self.file(id)
         for key in (*store.file_keys(row, False), *store.file_keys(row, True)):
             self.deps.drop(key)
         store.table().put_item(Item=store.gone_file(row, self.now))  # now, not with the turn: what they're told must be true
+        self.filed = True
         return "deleted for good, the file and its words. The chat still shows the one they sent, which they can delete there"
 
     def request(self):
@@ -1499,6 +1522,8 @@ class Turn:
             # out of tries, the turn fails, and call_news() or actions.plain() says what's true
             self.call_ok = self.event.get("outcome", "answered") == "answered" and not (self.kind == "acted" and self.not_placed(text))
             return [wrong + ("" if self.kind == "call_done" else " If it's about something else, send it as it is.")]
+        if self.kind == "message" and not self.saved_ok and (wrong := self.save_claim(text)):
+            return [wrong]
         if text and not self.woken and not self.said_details and (left := self.unsaid_new(text)):
             self.said_details = True
             return [f"That leaves out {' and '.join(left)}, so they can't catch a misread. Write it again as one short line, in the language they wrote in, the way a "
@@ -1592,6 +1617,27 @@ class Turn:
         hit = claimed(CALLED, text) or about and (claimed(SPOKE, text) or claimed(MISSED, text))
         return hit and (f"\"{hit}\": no call has been made. One is made only after they say yes to what call_person shows them. "
                         "Write it again without that, or use call_person if they want the call.")
+
+    def save_claim(self, text):
+        """What's wrong when the text says something was set, noted, added or removed and nothing of that kind was written in this turn.
+        In an eval run "reminders set for the day before each" went out about three dates, with nothing saved."""
+        said = "\n".join(self.earlier + [self.event["text"]])
+        jobs = [j for k, j in self.jobs.items() if j != self.before.get(k)]  # self.changed also names one whose tool call then failed
+        if not any(j["status"] == "active" for j in jobs) and (hit := claimed(REMINDS, text, NOT_NEW)):
+            earlier = any(j["status"] == "active" for j in self.jobs.values())
+            # asked once, since it may be one from an earlier turn. With no reminder at all it can't be, so then it never goes out
+            self.saved_ok = earlier or not WANTS_REMINDER.search(self.theirs)
+            return (f"\"{hit}\": no reminder was saved in this turn. "
+                    + ("If you mean one that's already in <jobs>, send your reply as it is. If they want a new one, " if earlier else "So that isn't true: ")
+                    + "call create_job now, once for each thing to be reminded of, and save anything else they asked you to keep. Or write it again without saying it's set.")
+        if (jobs or self.filed or self.cards or self.research or self.ran & MAKES or any(p["sk"] != "ASK" for p in self.puts)
+                or "secret link, saved" in said):  # that one was kept by keep_calendar()
+            return None
+        if hit := claimed(KEPT, text, NOT_NEW) or (WANTS_REMINDER.search(said) or WANTS_KEPT.search(said)) and claimed(WILL_DO, text, NOT_NEW):
+            self.saved_ok = True  # asked once: it may be about an earlier turn, or about nothing of ours
+            return (f"\"{hit}\": nothing was saved, changed or removed in this turn. If they asked for that, call the tool for it now (create_job, close_job, "
+                    "remember, forget, add_to_list, remove_from_list, save_file), or write it again without saying it's done. If it was done in an earlier "
+                    "turn, or this is about something else, send it as it is.")
 
     def commit(self, text):
         for r in self.event["outcomes"] if self.kind == "acted" else ():
