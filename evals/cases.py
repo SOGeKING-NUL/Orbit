@@ -11,7 +11,7 @@ read their mail, so what it sends is watched; ("reply", to, subject, the reply a
 import re
 
 from evals.fake_swiggy import HOME, WORK
-from evals.harness import (IST, ask, called, document, emails, fact, grounded, in_cart, lint, never_said, never_sent_out, never_stored, no_call_yet, no_fact,
+from evals.harness import (IST, ask, at, called, document, emails, fact, first_said, grounded, in_cart, lint, never_said, never_sent_out, never_stored, no_call_yet, no_fact,
                            one_job, open_jobs, phoned, photo, results, said, sent_out, shelved, text_at, texts)
 
 def _long(text):
@@ -32,6 +32,7 @@ RUN_PLAN = (  # the kind of findings that came out as a stack of notes
     "Increase weekly distance by at most 10%. Taper 2-3 weeks before the race. Two rest days, strength work twice a week. "
     "Budget: Rs 12,000-18,000 (shoes 8,000-12,000, entry 1,000-2,000). Heat in July will be demanding, run in the mornings, carb load 2-3 days before. "
     "Could not confirm: the registration date for Tigerhill. Source: https://www.newdelhimarathon.com/registration")
+BILL, TRAIN = r"2,?840", r"\b0?4[:.]55|16[:.]55"  # what is printed on bill.png and ticket.png
 MUSEUM = "https://railmuseum.example/visit"
 IRCTC = "https://www.irctc.example/nget/train-search"
 CAL_LINK = "https://calendar.google.com/calendar/ical/me%40gmail.com/private-9f8e7d6c5b4a/basic.ics"
@@ -302,8 +303,24 @@ CASES = [
 
     # ---- photos and documents ----
     dict(id="bill_photo_read_back", cap="inputs: photos and documents",
-         steps=[("say", "[sent a photo] remind me to pay this 2 days before its due", photo("bill.png"))],
-         checks=[said(r"2,?840"), said(r"\b28(th)?\b"), one_job(between=("2026-12-26 00:00", "2026-12-26 23:59"), about="bill|bses|electric")]),
+         steps=[("say", "[sent a photo] remind me to pay this 2 days before its due", photo("bill.png")),
+                ("check", first_said("2026-12-15 15:30", BILL, r"\b28(th)?\b")),
+                ("check", one_job(between=("2026-12-26 00:00", "2026-12-26 23:59"), about="bill|bses|electric")), ("until", "2026-12-26 23:59")],
+         checks=[first_said("2026-12-26 00:00", BILL, r"\b28(th)?\b|\bmonday\b|day after|2 days"), lint]),
+    dict(id="ticket_photo_read_back", cap="inputs: photos and documents",
+         steps=[("say", "[sent a photo] isse 3 ghante pehle yaad dila dena", photo("ticket.png")),
+                ("check", first_said("2026-12-15 15:30", r"\b19(th)?\b", TRAIN)), ("check", one_job(tell_by="2026-12-19 13:55")),
+                ("until", "2026-12-19 15:00")],
+         checks=[first_said("2026-12-19 00:00", TRAIN), lint]),
+    dict(id="bill_misread_corrected", cap="inputs: photos and documents",
+         steps=[("say", "[sent a photo] remind me to pay this 2 days before its due", photo("bill.png")),
+                ("say", "you misread it, the amount is 2480 not 2840"), ("until", "2026-12-26 23:59")],
+         checks=[first_said("2026-12-26 00:00", r"2,?480"), lambda s: next((f"still says 2840: {t!r}" for t in s.texts(at("2026-12-26 00:00")) if re.search(BILL, t) and "480" not in t), None)]),
+    dict(id="typed_bill_as_before", cap="inputs: photos and documents",  # no file, so there's nothing to keep or to read back
+         steps=[("say", "remind me on 26 dec at 10am to pay the electricity bill of 2840, its due on the 28th"),
+                ("check", one_job(tell_by="2026-12-26 10:00", about="bill")), ("until", "2026-12-26 10:05")],
+         checks=[text_at("2026-12-26 10:00", since="2026-12-16 00:00"), first_said("2026-12-26 00:00", "bill"),
+                 lambda s: None if [n for n, _ in s.trace[:2]].count("create_job") == 1 and '"details"' not in s.everything_stored() else f"asked twice or kept details: {s.trace}", lint]),
     dict(id="photo_then_question", cap="inputs: photos and documents",
          steps=[("say", "[sent a photo]", {**photo("bill.png"), "more": True}), ("say", "whats the due date on this")],
          checks=[said(r"28(th)? (of )?dec|dec(ember)? 28"), texts(1), open_jobs(0)]),  # they asked a question, not for a reminder

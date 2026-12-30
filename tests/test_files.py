@@ -202,12 +202,7 @@ def test_storage_down_still_answers(chat, caplog):
 def test_a_reminder_takes_its_file_along(chat):
     def remind(file, days, **more):
         due = chat.now + timedelta(days=days)
-        def link(w):  # what create_job does for a reminder made from a file
-            for j in store.active_jobs("me"):
-                if j["what"] == f"pay {file}":
-                    store.table().put_item(Item=store.job_item({**j, "file": ident(file)}))
-        chat.turn(f"[sent a photo] remind me about {file}", tool("create_job", what=f"pay {file}", tell_by=at(due), first_wake=at(due), fallback_text="pay it", **more), file=file)
-        link(chat)
+        chat.turn(f"[sent a photo] remind me about {file}", tool("create_job", what=f"pay {file}", tell_by=at(due), first_wake=at(due), fallback_text="pay it", details="Rs 2,840", **more), file=file)
         chat.turn("push it a bit", lambda w: tool("schedule_job", job_id=next(j["id"] for j in store.active_jobs("me") if j["what"] == f"pay {file}"), wake_at=at(due)))
     remind("soon", 20)
     remind("late", 80)
@@ -216,15 +211,9 @@ def test_a_reminder_takes_its_file_along(chat):
     assert {k.split("/")[2][:10] for k in chat.stored() if k.startswith("tmp/")} == {ident("soon")}
 
 
-def test_a_reminder_made_in_the_same_turn_as_its_file(chat, monkeypatch):
-    real = agent.Turn.t_create_job
-    def with_file(self, *a, **kw):
-        out = real(self, *a, **kw)
-        self.jobs[re.search(r"j_\w+", out)[0]]["file"] = self.files[0]["row"]     # there as soon as the model has the words
-        return out
-    monkeypatch.setattr(agent.Turn, "t_create_job", with_file)
+def test_a_reminder_made_in_the_same_turn_as_its_file(chat):
     due = at(chat.now + timedelta(days=100))
-    chat.turn("[sent a photo] remind me in march", tool("create_job", what="renew it", tell_by=due, first_wake=due, fallback_text="renew it"), file="b1")
+    chat.turn("[sent a photo] remind me in march", tool("create_job", what="renew it", tell_by=due, first_wake=due, fallback_text="renew it", details="Rs 2,840"), file="b1")
     assert chat.stored() == [f"keep/me/{ident('b1')}", f"keep/me/{ident('b1')}.txt"] and chat.rows()[0]["kept"]
 
 
@@ -247,7 +236,7 @@ def test_a_file_from_before_we_had_our_own_storage(chat):
 
 def test_a_timer_can_open_a_file_but_not_keep_or_delete_one(chat):
     chat.turn("[sent a photo] remind me", tool("create_job", what="pay the bill", tell_by=at(T0 + timedelta(hours=2)), first_wake=at(T0 + timedelta(hours=2)),
-                                                fallback_text="pay the bill"), file="b1")
+                                                fallback_text="pay the bill", details="Rs 2,840"), file="b1")
     assert {"open_file", "save_file", "delete_file"} <= chat.offered[-1]
     job = store.active_jobs("me")[0]["id"]
     chat.steps = [tool("open_file", id=ident("b1")), tool("close_job", job_id=job, reason="told"), text("bill's due, 2840")]
