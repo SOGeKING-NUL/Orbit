@@ -93,6 +93,8 @@ NIGHT_ENDS = 5  # am. Until then "tomorrow" is the day they'll wake up to
 # A second request next to a reminder ("..., and write me a text for my landlord"). A wrong hit only means the slower, thinking step
 MORE = re.compile(r"\?|(?:\b(?:and|also|then|plus|aur|or|(?:need|want|have) to)\b|[,.;\n]).{0,25}?\b(?:writ|draft|text|messag|msg|mail|tell|ask|call|find|look|search|check|give|make|send|"
                   r"link|book|order|sav|not|add|remind|likh|bhej|dhund|dhoond|bata|yaad)|\bat \d.*\b(?:and|aur)\b.*\bat \d", re.I | re.S)
+# A repeating job that has an end: "every day till friday", "roz, 5 din tak"
+ENDS = re.compile(r"\b(?:until|till?|tak|through|ends?|ending|last|times|baar)\b|\b(?:for|next|agle) (?:the )?(?:next )?(?:\d+|\w+) (?:day|week|month|sunday|din|hafte|mahine)|तक", re.I)
 LATER = re.compile(r"\b(?:tomorrow|tmrw?|kal)\b|कल", re.I)
 FILE_CHARS = 30_000  # of a photo or document, what the model gets to read
 STORED_CHARS = 200_000  # and what is stored
@@ -1159,9 +1161,10 @@ class Turn:
         if self.kind == "wake" and self.job(job_id).get("repeats") and not self.close_ok:
             if job_id in self.new_promise:  # closing it now would end every later one without a word
                 raise ValueError(f"not closed: it repeats and the next one is already set. Leave {job_id} as it is and write their reminder")
-            self.close_ok = True  # asked once: it may really be the last one ("every day till friday")
+            # Asked once when it has an end. Without one it's always refused: asked again, it closed "every sunday" in the third week
+            self.close_ok = bool(ENDS.search(f"{self.job(job_id)['repeats']} {self.job(job_id)['what']}"))
             raise ValueError(f"not closed: it repeats ({self.job(job_id)['repeats']}) and only they can stop it. Set the next one with schedule_job "
-                             "and a new tell_by. If it was the last one they wanted, close it again")
+                             "and a new tell_by" + (". If it was the last one they wanted, close it again" if self.close_ok else ", then write their reminder"))
         self.job(job_id).update(status="closed", closed_reason=reason, closed_at=store.iso(self.now))
         return f"{job_id} closed"
 

@@ -264,6 +264,23 @@ def test_a_repeating_reminder_is_not_ended_by_the_bot(monkeypatch):
     assert [j["wake_at"] for j in store.active_jobs("me")] == [store.iso(first + timedelta(days=7))]
 
 
+@pytest.mark.parametrize("repeats, left", [("every sunday 9pm", 1), ("every day till friday", 0)])
+def test_a_timer_ends_a_repeating_job_only_if_it_has_an_end(repeats, left):
+    due, tries = T0 + timedelta(hours=2), []
+    def policy(w, ctx, started, system):
+        jid = woken_id(ctx)
+        if not jid:
+            return reply(text("ok")) if started else reply(tool("create_job", what="laundry", tell_by=at(due), first_wake=at(due), fallback_text="laundry", repeats=repeats))
+        tries.append(1)  # insists on closing it, as sarvam-105b did in the third week, and only then does as it's told
+        nxt = at(w.now + timedelta(days=7))
+        return reply(tool("close_job", job_id=jid, reason="next one is set") if len(tries) < 3 else
+                     tool("schedule_job", job_id=jid, wake_at=nxt, tell_by=nxt) if len(tries) == 3 and left else text("laundry time"))
+    w = World(policy)
+    w.say("remind me about laundry")
+    w.run_until(due + timedelta(minutes=2))
+    assert w.phone[-1][1] == "laundry time" and len(store.active_jobs("me")) == left
+
+
 def test_cancel_means_silence():
     due = T0 + timedelta(days=2)
     w = World(reminder_policy(due, on_wake=tell_and_close))
