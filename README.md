@@ -1,20 +1,18 @@
-# Orbit: Sarvam Year-End Hackathon
+# Orbit
 
-A personal assistant on Telegram that will also make phone calls for you. "Check in with Vishal, is he done with my assignment?" or "ask my barber to push tomorrow's appointment to 7": Orbit calls them, has the conversation, and tells you what they said.
+A personal agent that lives in your Telegram. Text it, or send a voice note, a photo or a PDF, in English or Hinglish. It reminds you, looks things up, keeps what you send it, and gets things ready for your yes. It will also make a phone call for you. "Check in with Vishal, is he done with my assignment?" or "ask my barber to push tomorrow's appointment to 7": Orbit calls them, has the conversation, and tells you what they said.
 
-## Being built this week
+- Site: https://orbit.ut34v.dev
+- Bot: [@Orbit_2669bot](https://t.me/Orbit_2669bot), invite-only
 
-- [x] Every model call on Sarvam (`sarvam-105b`), in place of Claude: `orbit/sarvam.py`
-- [x] Photos, PDFs and Word files read by Sarvam Document AI: `read_file` in `orbit/sarvam.py` (tried in the evals, not yet with a photo sent on Telegram)
-- [x] Spoken replies with Sarvam text-to-speech (Bulbul v4 Flash): a voice note is answered with one
-- [ ] Phone calls through Sarvam Voice Agents, each one approved in the chat first (`orbit/calls.py`): two real calls answered and understood (26 and 27 December 2026) and one that came back busy, all run by hand; the live bot has the feature, but no call has been started from Telegram yet
-- [x] Voice notes transcribed by Sarvam speech-to-text
+It never pays, books, orders or cancels by itself. It gets things ready and you take the last step.
 
-## Where the code comes from
+## Built on Sarvam
 
-Orbit existed before the hackathon, in a private repo. That code was imported here on 25 December 2026 in the commits that start with "Import". Everything after those commits is hackathon work.
-
-The rest of this file describes Orbit as it was imported, with the model changed to Sarvam's.
+- Every model call runs on Sarvam (`sarvam-105b`): `orbit/sarvam.py`
+- Photos, PDFs and Word files are read by Sarvam Document AI: `read_file` in `orbit/sarvam.py` (tried in the evals, not yet with a photo sent on Telegram)
+- Voice notes are transcribed by Sarvam speech-to-text, and a voice note is answered with one made by Sarvam text-to-speech (Bulbul v4 Flash)
+- Phone calls go through Sarvam Voice Agents, each one approved in the chat first: `orbit/calls.py`. See "Phone calls" below for what has been tried
 
 ## How it works
 
